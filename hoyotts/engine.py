@@ -34,6 +34,11 @@ FRAGMENT_GAP = 0.3  # 跟 GPT-SoVITS 的 fragment_interval 一樣：段落之間
 # 所以在破折號切開分別合成，中間自己補靜音（加上句尾本來的停頓，總共約 0.55 秒）
 _DASH = re.compile(r"[—―─－]+|-{2,}")
 DASH_GAP = 0.3
+# 句中的「…」也一樣只停 0.27 秒左右，切開補靜音（「…」留在前一段，語氣照舊）
+_PAUSE = re.compile(r"([—―─－]+|-{2,}|…+)")
+ELLIPSIS_GAP = 0.4
+# 台詞念完接著念選項（旅行者）之前停一下
+OPTION_GAP = 0.6
 
 
 def split_first(text: str, min_len: int = 5) -> tuple[str, str]:
@@ -51,22 +56,26 @@ def split_first(text: str, min_len: int = 5) -> tuple[str, str]:
 
 def speech_parts(text: str, stream: bool = True) -> list[tuple[str, float]]:
     """一句要分幾次合成：[(文字, 前面補幾秒靜音)]。
-    破折號切開、中間停 DASH_GAP 秒（有一邊不到 2 個字就不切，換成「…」，單獨合成太短的字容易念怪）；
-    stream 時第一段再用 split_first 切出開頭先念。"""
-    segs = _DASH.split(text)
-    chunks = [segs[0]]
-    for seg in segs[1:]:
+    破折號、句中的「…」切開，中間停 DASH_GAP／ELLIPSIS_GAP 秒。有一邊不到 2 個字就不切
+    （破折號換成「…」），單獨合成太短的字容易念怪。stream 時第一段再用 split_first 切出開頭先念。"""
+    tokens = _PAUSE.split(text)  # [段, 分隔, 段, 分隔, 段…]
+    chunks, gaps = [tokens[0]], [0.0]
+    for sep, seg in zip(tokens[1::2], tokens[2::2]):
+        dash = not sep.startswith("…")
+        if not dash:
+            chunks[-1] += sep  # 「…」留在前一段
         if len(_SPEAKABLE.findall(chunks[-1])) >= 2 and len(_SPEAKABLE.findall(seg)) >= 2:
             chunks.append(seg)
+            gaps.append(DASH_GAP if dash else ELLIPSIS_GAP)
         else:
-            chunks[-1] += "…" + seg
+            chunks[-1] += ("…" if dash else "") + seg
     out: list[tuple[str, float]] = []
-    for i, c in enumerate(chunks):
+    for i, (c, g) in enumerate(zip(chunks, gaps)):
         if i == 0 and stream:
             head, rest = split_first(c)
             out += [(head, 0.0), (rest, FRAGMENT_GAP)]
         else:
-            out.append((c, DASH_GAP if i else 0.0))
+            out.append((c, g))
     return [(t, g) for t, g in out if t]
 
 
@@ -240,6 +249,7 @@ class Engine:
         self.log = log
         self.state = EngineState()
         self._loud: dict[str, float] = {}  # 角色 → 平均音量（dB），統一音量用
+        self._last_end = 0.0  # 上一段念完的時間（選項前停頓用）
         self.library = VoiceLibrary(cfg["models_dir"], cfg["game"], cfg["lang"], cfg.get("aliases"))
         self.server = TTSServer(cfg["server"]["host"], cfg["server"]["port"], log=log)
         self.client = TTSClient(self.server.base)
@@ -731,12 +741,18 @@ class Engine:
                 u, stream = self._play_q.get(timeout=0.2)
             except queue.Empty:
                 continue
+            if u.kind == "options":
+                # 台詞剛念完：停一下再念選項，不要黏在一起
+                wait = OPTION_GAP - (time.time() - self._last_end)
+                if wait > 0 and self._stop.wait(wait):
+                    continue
             with self._play_lock:
                 if u.gen != self._gen:
                     continue
                 self._playing, self._playing_stream = u, stream
                 self.state.speaking = f"{u.voice.name}：{u.text}"
             finished = self._play_stream(u, stream)
+            self._last_end = time.time()
             if finished and u.gen == self._gen and not self._stop.is_set() and u.kind in ("line", "options"):
                 self._schedule_advance(u)  # 自然念完（沒被打斷）
             with self._play_lock:
