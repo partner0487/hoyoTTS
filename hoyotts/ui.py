@@ -39,6 +39,28 @@ PINK_DARK = "#c4507b"
 PINK_HOVER = "#f08bb0"
 PINK_SOFT = "#fbe1ea"
 
+# 介面大小：顯示文字 → 倍率
+UI_SCALES = {"90%": 0.9, "100%": 1.0, "115%": 1.15, "130%": 1.3, "150%": 1.5}
+_SCALE = 1.0  # 開啟時依設定決定（tk scaling 只能在建立元件前設）
+
+
+def px(n: float) -> int:
+    """以 100% 介面設計的像素，換成目前介面大小的像素。"""
+    return int(round(n * _SCALE))
+
+
+def _apply_scale(root: tk.Tk, scale) -> None:
+    global _SCALE
+    try:
+        scale = min(2.0, max(0.75, float(scale)))
+    except (TypeError, ValueError):
+        scale = 1.0
+    _SCALE = scale
+    if scale != 1.0:
+        # 字型是用「點」指定的，tk scaling 一改就整體放大縮小
+        root.tk.call("tk", "scaling", float(root.tk.call("tk", "scaling")) * scale)
+
+
 # 自動過劇情的選項：顯示文字 → 設定值
 LINE_ACTIONS = {"空白鍵": "space", "滑鼠點擊": "click"}
 INPUT_METHODS = {"送到原神視窗（不動滑鼠，遊戲可在背景）": "window", "模擬鍵盤滑鼠（遊戲要在前景）": "screen"}
@@ -149,8 +171,11 @@ class App:
             except tk.TclError:
                 pass
             set_window_icon(root, ico)
-        root.geometry("1000x780")
-        root.minsize(840, 640)
+        _apply_scale(root, self.cfg.get("ui_scale", 1.0))
+        # 放大後不要超出螢幕（主螢幕 1080 高、150% 時會超過）
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        root.geometry(f"{min(px(1000), sw - 40)}x{min(px(780), sh - 80)}")
+        root.minsize(min(px(840), sw - 40), min(px(640), sh - 80))
         _setup_style(root)
 
         self._build_header()
@@ -175,8 +200,8 @@ class App:
     # ---------- 版面 ----------
     def _light(self, parent, text):
         f = ttk.Frame(parent, style="Header.TFrame")
-        c = tk.Canvas(f, width=12, height=12, highlightthickness=0, bg=BLUE_DARK)
-        dot = c.create_oval(1, 1, 11, 11, fill=OFF, outline="")
+        c = tk.Canvas(f, width=px(12), height=px(12), highlightthickness=0, bg=BLUE_DARK)
+        dot = c.create_oval(1, 1, px(12) - 1, px(12) - 1, fill=OFF, outline="")
         c.pack(side="left", padx=(0, 6))
         ttk.Label(f, text=text, style="HeaderMuted.TLabel").pack(side="left")
         val = ttk.Label(f, text="—", style="Header.TLabel")
@@ -222,7 +247,7 @@ class App:
         """目前對話卡片，左邊一條粉色色帶。"""
         outer = tk.Frame(self.root, bg=BORDER)
         outer.pack(fill="x", padx=16, pady=(8, 4))
-        tk.Frame(outer, bg=PINK, width=5).pack(side="left", fill="y")
+        tk.Frame(outer, bg=PINK, width=px(5)).pack(side="left", fill="y")
         box = ttk.Frame(outer, style="Card.TFrame", padding=(14, 10, 14, 12))
         box.pack(side="left", fill="both", expand=True, padx=(0, 1), pady=1)
         top = ttk.Frame(box, style="Card.TFrame")
@@ -231,16 +256,16 @@ class App:
         self.v_name.pack(side="left")
         self.v_voice = ttk.Label(top, text="", style="Muted.TLabel")
         self.v_voice.pack(side="left", padx=(10, 0))
-        self.v_text = ttk.Label(box, text="", font=FONT_BIG, wraplength=900, justify="left")
+        self.v_text = ttk.Label(box, text="", font=FONT_BIG, wraplength=px(900), justify="left")
         self.v_text.pack(fill="x", pady=(6, 0))
-        self.v_opts = ttk.Label(box, text="", foreground=PINK_DARK, wraplength=900, justify="left")
+        self.v_opts = ttk.Label(box, text="", foreground=PINK_DARK, wraplength=px(900), justify="left")
         self.v_opts.pack(fill="x", pady=(4, 0))
         self.v_speaking = ttk.Label(box, text="", style="Muted.TLabel")
         self.v_speaking.pack(fill="x", pady=(6, 0))
 
         def rewrap(e):
             for w in (self.v_text, self.v_opts, self.v_speaking):
-                w.config(wraplength=max(300, e.width - 40))
+                w.config(wraplength=max(px(300), e.width - px(40)))
 
         box.bind("<Configure>", rewrap)
 
@@ -272,13 +297,13 @@ class App:
         small = (UI_FONT, 9)
         tc = self.t_log.tag_configure
         tc("time", foreground="#9aa6bb", font=small)
-        tc("line", spacing1=7, lmargin2=62)          # 每句台詞前空一點，一句一段；換行對齊台詞開頭
+        tc("line", spacing1=px(7), lmargin2=px(62))          # 每句台詞前空一點，一句一段；換行對齊台詞開頭
         tc("name", foreground=BLUE_DARK, font=FONT_BOLD)
         tc("voice", foreground="#8a97ad", font=small)
-        tc("synth", foreground="#8a97ad", font=small, lmargin1=62, lmargin2=62)
-        tc("opt", foreground=PINK_DARK, spacing1=7, lmargin2=62)
+        tc("synth", foreground="#8a97ad", font=small, lmargin1=px(62), lmargin2=px(62))
+        tc("opt", foreground=PINK_DARK, spacing1=px(7), lmargin2=px(62))
         tc("auto", foreground="#7d8aa3")
-        tc("warn", foreground="#c0392b", lmargin2=62)
+        tc("warn", foreground="#c0392b", lmargin2=px(62))
         self.t_log.pack(fill="both", expand=True)
 
     def _clear_log(self):
@@ -307,6 +332,12 @@ class App:
         ttk.Checkbutton(g, text="念對話選項", variable=self.var_opts).grid(row=3, column=0, columnspan=2, sticky="w", pady=(10, 0))
         self.var_auto = tk.BooleanVar(value=self.cfg.get("auto_start", True))
         ttk.Checkbutton(g, text="開啟程式時自動開始", variable=self.var_auto).grid(row=4, column=0, columnspan=2, sticky="w", pady=(2, 0))
+        ttk.Label(g, text="介面大小").grid(row=5, column=0, sticky="w", pady=(12, 0))
+        self.cb_scale = ttk.Combobox(g, values=list(UI_SCALES), state="readonly", width=8)
+        cur = float(self.cfg.get("ui_scale", 1.0) or 1.0)
+        self.cb_scale.set(min(UI_SCALES, key=lambda k: abs(UI_SCALES[k] - cur)))
+        self.cb_scale.grid(row=5, column=1, sticky="w", padx=(10, 0), pady=(12, 0))
+        ttk.Label(g, text="（重新開啟後生效）", style="Muted.TLabel").grid(row=6, column=1, sticky="w", padx=(10, 0))
 
         p = ttk.Labelframe(f, text="播放", padding=12)
         p.grid(row=0, column=1, sticky="nsew")
@@ -367,16 +398,16 @@ class App:
         self.e_dir.pack(side="left", fill="x", expand=True)
         ttk.Button(m, text="瀏覽…", command=self._browse_dir).pack(side="left", padx=6)
         ttk.Button(m, text="重新載入模型", command=lambda: self._reload_voices(True)).pack(side="left")
-
-        ttk.Button(f, text="儲存設定", style="Accent.TButton", command=self.save_settings).grid(
-            row=2, column=0, columnspan=2, sticky="e", pady=(14, 0))
+        # 儲存放在同一列：視窗高度 780 時另起一列會被切掉
+        ttk.Button(m, text="儲存設定", style="Accent.TButton", command=self.save_settings).pack(
+            side="left", padx=(16, 0))
         f.columnconfigure(0, weight=1)
         f.columnconfigure(1, weight=1)
 
     def _tab_alias(self, nb):
         f = self._tab(nb, "角色對應")
         ttk.Label(f, text="找不到模型的角色會用後備聲音。在這裡把角色名指定給某個模型，例如把你的旅行者名字對到「空」。",
-                  style="Muted.TLabel", wraplength=880).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
+                  style="Muted.TLabel", wraplength=px(880)).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
         left = ttk.Labelframe(f, text="最近沒對應到的角色（雙擊帶入）", padding=8)
         left.grid(row=1, column=0, sticky="nsew")
         self.lb_unmatched = tk.Listbox(left, height=12, activestyle="none")
@@ -409,7 +440,7 @@ class App:
         f = self._tab(nb, "模型下載")
         ttk.Label(f, text="來源：ModelScope aihobbyist/GPT-SoVITS_Model_Collection（中文，CC-BY-NC，禁止商用與二次散布）。"
                           "每個角色約 200–300MB；原神全部約 56GB、星穹鐵道約 36GB。已下載的會跳過，中斷後可以續傳。",
-                  style="Muted.TLabel", wraplength=880).pack(anchor="w")
+                  style="Muted.TLabel", wraplength=px(880)).pack(anchor="w")
         row = ttk.Frame(f, style="Card.TFrame")
         row.pack(fill="x", pady=12)
         ttk.Label(row, text="遊戲：").pack(side="left")
@@ -528,6 +559,9 @@ class App:
             self.cfg["voices"][key] = name
         self.cfg["read_options"] = self.var_opts.get()
         self.cfg["auto_start"] = self.var_auto.get()
+        new_scale = UI_SCALES.get(self.cb_scale.get(), 1.0)
+        scale_changed = abs(new_scale - float(self.cfg.get("ui_scale", 1.0) or 1.0)) > 1e-6
+        self.cfg["ui_scale"] = new_scale
         self._apply_live()
         old_hk = dict(self.cfg["hotkeys"])
         for key, e in self.hk_entries.items():
@@ -542,6 +576,9 @@ class App:
             self._bind_hotkeys()
             self.log("快捷鍵已更新（按鈕上的文字要重開程式才會更新）")
         self.log("設定已儲存")
+        if scale_changed:
+            self.log(f"介面大小改成 {self.cb_scale.get()}，重新開啟 hoyoTTS 後生效")
+            messagebox.showinfo("hoyoTTS", f"介面大小改成 {self.cb_scale.get()}，重新開啟 hoyoTTS 後生效。")
 
     def _browse_dir(self):
         d = filedialog.askdirectory(initialdir=self.e_dir.get() or "D:\\")
@@ -686,7 +723,7 @@ class App:
         lab.pack()
         info = (f"在對話中：{'是' if st.in_dialogue else '否'}（綠線＝偵測到對話分隔線）\n"
                 f"角色：{st.name or '—'}\n台詞：{st.text or '—'}\n選項：{' ／ '.join(st.options) or '—'}")
-        ttk.Label(w, text=info, padding=10, wraplength=940, justify="left").pack(anchor="w")
+        ttk.Label(w, text=info, padding=10, wraplength=px(940), justify="left").pack(anchor="w")
 
     def open_mini(self):
         """主視窗整個藏起來（工作列、Alt+Tab 都看不到），改用一個小小的、永遠在最上層的視窗。
@@ -860,8 +897,8 @@ class MiniWindow:
         w.attributes("-alpha", self._alpha())
         w.configure(bg=BORDER)
 
-        tk.Frame(w, bg=PINK, width=4).pack(side="left", fill="y", pady=1, padx=(1, 0))
-        body = tk.Frame(w, bg=CARD, padx=10, pady=8)
+        tk.Frame(w, bg=PINK, width=px(4)).pack(side="left", fill="y", pady=1, padx=(1, 0))
+        body = tk.Frame(w, bg=CARD, padx=px(10), pady=px(8))
         body.pack(side="left", fill="both", expand=True, padx=(0, 1), pady=1)
         top = tk.Frame(body, bg=CARD)
         top.pack(fill="x")
@@ -875,9 +912,9 @@ class MiniWindow:
         self._button(top, "⏹", app.engine.interrupt, f"停止這句（{hk['stop']}）")
         self.b_pause = self._button(top, "⏸", app.toggle_pause, f"暫停／繼續朗讀（{hk['pause']}）")
         self.l_text = tk.Label(body, text="", font=FONT, bg=CARD, fg=FG, justify="left", anchor="w",
-                               wraplength=self.WIDTH - 40)
+                               wraplength=px(self.WIDTH - 40))
         self.l_text.pack(fill="x", pady=(6, 0))
-        tk.Frame(body, bg=CARD, width=self.WIDTH - 26, height=0).pack()  # 撐住固定寬度
+        tk.Frame(body, bg=CARD, width=px(self.WIDTH - 26), height=0).pack()  # 撐住固定寬度
         self.l_tip = tk.Label(body, text="", font=(UI_FONT, 9), bg=CARD, fg=MUTED, anchor="w")
 
         for wid in (w, body, top, self.l_phase, self.l_name, self.l_text):
@@ -888,7 +925,7 @@ class MiniWindow:
 
         w.update_idletasks()
         _no_activate(w)
-        w.geometry(f"+{anchor[0] - self.WIDTH - 8}+{anchor[1] + 8}")
+        w.geometry(f"+{anchor[0] - px(self.WIDTH) - 8}+{anchor[1] + 8}")
         self.update(app.engine.state)
         w.deiconify()
 
