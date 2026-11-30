@@ -11,7 +11,7 @@ from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
 from . import voices as V
-from .config import load_config, save_config
+from .config import ROOT, load_config, save_config
 from .engine import Engine, t2s
 from .hotkeys import GlobalHotkeys
 
@@ -152,6 +152,10 @@ class App:
         self.root = root
         self.cfg = load_config()
         self.logq: queue.Queue[str] = queue.Queue()
+        self._log_lock = threading.Lock()
+        self._log_dir = os.path.join(ROOT, "logs")
+        _prune_logs(self._log_dir)
+        self._tray_hint = False
         self.engine = Engine(self.cfg, log=self.log)
         self.hotkeys = GlobalHotkeys(log=self.log)
         self.dl_stop = threading.Event()
@@ -185,7 +189,13 @@ class App:
 
         self._bind_hotkeys()
         self.tray = self._start_tray(ico)
-        root.protocol("WM_DELETE_WINDOW", self.on_close)
+        root.protocol("WM_DELETE_WINDOW", self._on_x)
+        # 介面和背景執行緒沒接住的錯誤也寫進紀錄（紀錄檔才查得到）
+        root.report_callback_exception = lambda *exc: self.log(
+            "介面錯誤：\n" + "".join(__import__("traceback").format_exception(*exc)).rstrip())
+        threading.excepthook = lambda a: self.log(
+            f"背景錯誤（{a.thread.name if a.thread else '?'}）：\n"
+            + "".join(__import__("traceback").format_exception(a.exc_type, a.exc_value, a.exc_traceback)).rstrip())
         root.after(200, self._tick)
         self.log(f"模型資料夾：{self.cfg['models_dir']}（已下載 {len(self.engine.library.names())} 個角色）")
         from .gameinput import is_admin
@@ -333,6 +343,12 @@ class App:
         ttk.Checkbutton(g, text="念對話選項", variable=self.var_opts).grid(row=3, column=0, columnspan=2, sticky="w", pady=(10, 0))
         self.var_auto = tk.BooleanVar(value=self.cfg.get("auto_start", True))
         ttk.Checkbutton(g, text="開啟程式時自動開始", variable=self.var_auto).grid(row=4, column=0, columnspan=2, sticky="w", pady=(2, 0))
+        self.var_tray = tk.BooleanVar(value=self.cfg.get("close_to_tray", True))
+        ttk.Checkbutton(g, text="按 X 縮到系統匣（不結束程式）", variable=self.var_tray).grid(
+            row=7, column=0, columnspan=2, sticky="w", pady=(2, 0))
+        self.var_mini_hide = tk.BooleanVar(value=self.cfg["mini"].get("auto_hide", True))
+        ttk.Checkbutton(g, text="迷你視窗只在對話時出現", variable=self.var_mini_hide).grid(
+            row=8, column=0, columnspan=2, sticky="w", pady=(2, 0))
         ttk.Label(g, text="介面大小").grid(row=5, column=0, sticky="w", pady=(12, 0))
         self.cb_scale = ttk.Combobox(g, values=list(UI_SCALES), state="readonly", width=8)
         cur = float(self.cfg.get("ui_scale", 1.0) or 1.0)
@@ -476,7 +492,17 @@ class App:
 
     # ---------- 動作 ----------
     def log(self, msg: str) -> None:  # 任何執行緒都能呼叫
-        self.logq.put(f"{time.strftime('%H:%M:%S')}  {msg}")
+        line = f"{time.strftime('%H:%M:%S')}  {msg}"
+        self.logq.put(line)
+        # 同時寫進 logs/日期.log（出問題時才查得到；只留最近 7 天）
+        try:
+            with self._log_lock:
+                os.makedirs(self._log_dir, exist_ok=True)
+                with open(os.path.join(self._log_dir, time.strftime("%Y-%m-%d") + ".log"), "a",
+                          encoding="utf-8") as f:
+                    f.write(line + "\n")
+        except OSError:
+            pass
 
     def toggle_run(self):
         if self.engine.state.running:
@@ -560,6 +586,8 @@ class App:
             self.cfg["voices"][key] = name
         self.cfg["read_options"] = self.var_opts.get()
         self.cfg["auto_start"] = self.var_auto.get()
+        self.cfg["close_to_tray"] = self.var_tray.get()
+        self.cfg["mini"]["auto_hide"] = self.var_mini_hide.get()
         new_scale = UI_SCALES.get(self.cb_scale.get(), 1.0)
         scale_changed = abs(new_scale - float(self.cfg.get("ui_scale", 1.0) or 1.0)) > 1e-6
         self.cfg["ui_scale"] = new_scale
@@ -765,6 +793,16 @@ class App:
         elif cmd == self.TRAY_EXIT:
             self.on_close()
 
+    def _on_x(self):
+        """按視窗的 X：預設縮到系統匣（設定可以改成直接結束）。"""
+        if self.cfg.get("close_to_tray", True) and self.tray:
+            self.root.withdraw()
+            if not self._tray_hint:
+                self._tray_hint = True
+                self.log("已縮到右下角系統匣；要結束請在系統匣圖示按右鍵 →「結束 hoyoTTS」")
+        else:
+            self.on_close()
+
     def show_main(self):
         self.close_mini(show_main=True)
         self.root.deiconify()
@@ -940,6 +978,9 @@ class MiniWindow:
     def __init__(self, app: "App", anchor: tuple[int, int]):
         self.app = app
         self._phase = None
+        self._shown = True
+        self._want_at = time.time() + 1  # 剛開啟先顯示約 3 秒（再加隱藏前的 2 秒），讓人知道它在哪
+        self._raised_at = 0.0
         w = self.win = tk.Toplevel(app.root)
         w.withdraw()
         w.overrideredirect(True)
@@ -976,6 +1017,7 @@ class MiniWindow:
         w.update_idletasks()
         _no_activate(w)
         w.geometry(f"+{anchor[0] - px(self.WIDTH) - 8}+{anchor[1] + 8}")
+        self._hwnd = int(w.wm_frame(), 16)
         self.update(app.engine.state)
         w.deiconify()
 
@@ -1040,19 +1082,47 @@ class MiniWindow:
                 voice, _, said = s.speaking.partition("：")
                 text = "🔊" + (said if said and voice == name else s.speaking)
             else:
-                text = s.text if s.in_dialogue else "等待下一段劇情對話"
+                text = s.text if s.in_dialogue else (
+                    "等待劇情對話（沒有對話時會自動隱藏）" if self.app.cfg["mini"].get("auto_hide", True)
+                    else "等待下一段劇情對話")
         if len(text) > 70:
             text = text[:69] + "…"
         if self.l_name.cget("text") != name:
             self.l_name.config(text=name)
         if self.l_text.cget("text") != text:
             self.l_text.config(text=text)
+        self._auto_show(s)
+
+    def _auto_show(self, s) -> None:
+        """只在對話時出現（對話結束 2 秒後隱藏；滑鼠在上面時不隱藏）。顯示中每 2 秒重新推到最上層：
+        遊戲回到前景時 Windows 有時會把它壓下去。顯示／推上去都不會搶走遊戲的焦點。"""
+        now = time.time()
+        if not hasattr(self, "_hwnd"):
+            return
+        busy = s.running and (s.in_dialogue or bool(s.speaking) or s.synthesizing)
+        if busy or not self.app.cfg["mini"].get("auto_hide", True) or self._hovered():
+            self._want_at = max(self._want_at, now)
+        show = now - self._want_at < 2.0
+        if show != self._shown:
+            self._shown = show
+            _show_no_activate(self._hwnd, show)
+            self._raised_at = now
+        elif show and now - self._raised_at > 2.0:
+            self._raised_at = now
+            _show_no_activate(self._hwnd, True)
+
+    def _hovered(self) -> bool:
+        if not self._shown:
+            return False
+        x, y = self.win.winfo_pointerxy()
+        wx, wy = self.win.winfo_rootx(), self.win.winfo_rooty()
+        return wx <= x < wx + self.win.winfo_width() and wy <= y < wy + self.win.winfo_height()
 
     def raise_(self) -> None:
-        """重新放到最上層（被全螢幕遊戲蓋住時）。"""
-        self.win.attributes("-topmost", False)
-        self.win.attributes("-topmost", True)
-        self.win.lift()
+        """叫出來並放到最上層（系統匣選單用；沒有對話時也顯示幾秒）。"""
+        self._want_at = time.time() + 1
+        self._shown = True
+        _show_no_activate(self._hwnd, True)
 
     def destroy(self) -> None:
         if self._tip_job:  # 剛調完透明度還沒存
@@ -1060,6 +1130,35 @@ class MiniWindow:
             self._tip_job = None
             save_config(self.app.cfg)
         self.win.destroy()
+
+
+def _show_no_activate(hwnd: int, show: bool) -> None:
+    """顯示（放到最上層，不搶焦點）或隱藏。不用 Tk 的 deiconify：它會把視窗設成前景，全螢幕的原神會被縮小。"""
+    try:
+        import ctypes
+
+        u = ctypes.windll.user32
+        u.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                   ctypes.c_int, ctypes.c_uint]
+        if show:
+            # HWND_TOPMOST；SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW
+            u.SetWindowPos(hwnd, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x40)
+        else:
+            u.ShowWindow(ctypes.c_void_p(hwnd), 0)  # SW_HIDE
+    except Exception:
+        pass
+
+
+def _prune_logs(d: str, keep_days: int = 7) -> None:
+    """刪掉 keep_days 天以前的紀錄檔。"""
+    try:
+        cutoff = time.time() - keep_days * 86400
+        for name in os.listdir(d):
+            p = os.path.join(d, name)
+            if name.endswith(".log") and os.path.getmtime(p) < cutoff:
+                os.remove(p)
+    except OSError:
+        pass
 
 
 def _no_activate(win: tk.Toplevel) -> None:

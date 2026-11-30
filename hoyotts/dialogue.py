@@ -64,8 +64,12 @@ def _fix_dashes(words) -> list[str]:
             for w, t in zip(words, texts)]
 
 
+# 文字、數字、空白和常見標點以外的字元（遊戲裡的小圖示常被認成 🔧 之類的符號）
+_JUNK = re.compile(r"[^\w\s，。！？、；：…「」『』（）《》〈〉【】,.!?;:'\"~～—―─－()\-·・%％/+&#@*]")
+
+
 def clean_text(s: str) -> str:
-    s = s.translate(_FIXES).strip()
+    s = _JUNK.sub("", s.translate(_FIXES)).strip()
     # 句尾的「…」常被認成引號；「——」常被認成「一乛」
     s = re.sub(r"[“”\"]+$", "…", s)
     s = s.replace("乛", "")
