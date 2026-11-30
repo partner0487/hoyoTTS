@@ -202,6 +202,7 @@ class Engine:
         self._last_line: Utterance | None = None
         self._playing: Utterance | None = None
         self._playing_stream: AudioStream | None = None
+        self._preloading: str | None = None  # 正在預先載入的角色資料夾
         self._play_lock = threading.Lock()
         self._server_ready = threading.Event()
         self._auto_warned = False
@@ -331,6 +332,28 @@ class Engine:
             self.unmatched[name] = self.unmatched.get(name, 0) + 1
         return self.library.get(voices["fallback"]), "後備"
 
+    def _preload(self, name: str) -> None:
+        """台詞打字動畫還在跑時，角色名已經出現了：趁伺服器空著先切換到這個角色的聲音，
+        台詞完整時直接合成，不用再等載入（快取裡沒有的角色約省 3 秒）。
+        伺服器正在合成或有台詞排隊就不動，免得拖慢正在念的句子。"""
+        if (not self.cfg.get("preload", True) or not self._server_ready.is_set() or self.state.paused
+                or self._synthesizing or not self._q.empty()):
+            return
+        v, _ = self.resolve_voice(name)
+        if v is None or v.dir in (self.client.loaded, self._preloading):
+            return
+        self._preloading = v.dir
+
+        def run():
+            try:
+                self.client.preload(v)
+            except Exception:
+                pass  # 合成時會再載一次，失敗也會在那裡顯示
+            finally:
+                self._preloading = None
+
+        threading.Thread(target=run, name="preload", daemon=True).start()
+
     # ---------- 執行緒 ----------
     def _server_thread(self) -> None:
         if not self.cfg["server"].get("autostart", True) and not self.server.alive():
@@ -418,6 +441,8 @@ class Engine:
                         key = (st.name, st.text)
                         count = count + 1 if is_stable(last_key, key) else 1
                         last_key = key
+                        if st.text and not same_line(spoken_key, key):
+                            self._preload(st.name)  # 台詞還在打字：先載這個角色的聲音
                         if st.text and count >= self.cfg["stable_frames"] and not same_line(spoken_key, key):
                             spoken_key = key
                             spoken_opts = None  # 新台詞之後的選項要重新念
