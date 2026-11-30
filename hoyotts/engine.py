@@ -30,6 +30,10 @@ from .voices import Voice, VoiceLibrary
 _SPEAKABLE = re.compile(r"[0-9A-Za-z㐀-鿿]")  # 有沒有能念的字
 _CLAUSE_END = re.compile(r"[，。！？；：…,.!?;:~～—]+")
 FRAGMENT_GAP = 0.3  # 跟 GPT-SoVITS 的 fragment_interval 一樣：段落之間的停頓（秒）
+# 破折號：GPT-SoVITS 把「—」當成「-」幾乎不停頓（換成「…」或「。」也只停 0.2～0.3 秒），
+# 所以在破折號切開分別合成，中間自己補靜音（加上句尾本來的停頓，總共約 0.55 秒）
+_DASH = re.compile(r"[—―─－]+|-{2,}")
+DASH_GAP = 0.3
 
 
 def split_first(text: str, min_len: int = 5) -> tuple[str, str]:
@@ -43,6 +47,27 @@ def split_first(text: str, min_len: int = 5) -> tuple[str, str]:
                 return head, rest
             break
     return text, ""
+
+
+def speech_parts(text: str, stream: bool = True) -> list[tuple[str, float]]:
+    """一句要分幾次合成：[(文字, 前面補幾秒靜音)]。
+    破折號切開、中間停 DASH_GAP 秒（有一邊不到 2 個字就不切，換成「…」，單獨合成太短的字容易念怪）；
+    stream 時第一段再用 split_first 切出開頭先念。"""
+    segs = _DASH.split(text)
+    chunks = [segs[0]]
+    for seg in segs[1:]:
+        if len(_SPEAKABLE.findall(chunks[-1])) >= 2 and len(_SPEAKABLE.findall(seg)) >= 2:
+            chunks.append(seg)
+        else:
+            chunks[-1] += "…" + seg
+    out: list[tuple[str, float]] = []
+    for i, c in enumerate(chunks):
+        if i == 0 and stream:
+            head, rest = split_first(c)
+            out += [(head, 0.0), (rest, FRAGMENT_GAP)]
+        else:
+            out.append((c, DASH_GAP if i else 0.0))
+    return [(t, g) for t, g in out if t]
 
 
 class AudioStream:
@@ -607,14 +632,13 @@ class Engine:
         import numpy as np
 
         client = self.client if main else self.opt_client
-        text = t2s(u.text)
-        parts = [p for p in (split_first(text) if self.cfg.get("stream", True) else (text, "")) if p]
+        parts = speech_parts(t2s(u.text), self.cfg.get("stream", True))
         stream: AudioStream | None = None
         t = time.time()
         t_first = length = 0.0
         try:
             self._set_synth(main, True)
-            for part in parts:
+            for part, gap in parts:
                 data, sr = client.synth(part, u.voice, self.cfg["speed"], self.cfg["sample_steps"],
                                         self.cfg.get("batch_size", 4))
                 if u.gen != self._gen:
@@ -626,7 +650,7 @@ class Engine:
                     if not self._queue_play(u, stream):
                         return
                 else:
-                    data = np.concatenate([np.zeros(int(sr * FRAGMENT_GAP), data.dtype), data])
+                    data = np.concatenate([np.zeros(int(sr * gap), data.dtype), data])
                 stream.put(data, sr)
                 length += len(data) / sr
         except Exception as e:
