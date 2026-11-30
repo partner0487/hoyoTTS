@@ -171,8 +171,6 @@ class App:
             root.after(300, self.toggle_run)
         if self.cfg["mini"].get("open"):
             root.after(400, self.open_mini)
-        # 從工作列把主視窗叫回來時收起迷你視窗
-        root.bind("<Map>", lambda e: self.close_mini() if e.widget is root and self.mini else None)
 
     # ---------- 版面 ----------
     def _light(self, parent, text):
@@ -673,14 +671,18 @@ class App:
         ttk.Label(w, text=info, padding=10, wraplength=940, justify="left").pack(anchor="w")
 
     def open_mini(self):
-        """主視窗縮到工作列，改用一個小小的、永遠在最上層的視窗。"""
+        """主視窗整個藏起來（工作列、Alt+Tab 都看不到），改用一個小小的、永遠在最上層的視窗。
+        要回主視窗按迷你視窗的 ⤢。"""
         if self.mini:
             return
         self.root.update_idletasks()
-        anchor = (self.root.winfo_rootx() + self.root.winfo_width(), self.root.winfo_rooty())
+        if self.root.winfo_viewable():
+            anchor = (self.root.winfo_rootx() + self.root.winfo_width(), self.root.winfo_rooty())
+        else:  # 直接用迷你模式開啟，主視窗沒出現過：放主螢幕右上角
+            anchor = (self.root.winfo_screenwidth(), 0)
         self.mini = MiniWindow(self, anchor)
         self._set_mini_open(True)
-        self.root.iconify()
+        self.root.withdraw()
 
     def close_mini(self, show_main: bool = False):
         if self.mini:
@@ -974,8 +976,9 @@ def run() -> None:
     # 先藏起來，圖示設好再顯示：視窗一出現工作列就會抓圖示，
     # 那時還是 Tk 預設的 16px，以系統管理員身分執行時工作列不一定會再更新，就一直是糊的
     root.withdraw()
-    App(root)
-    root.deiconify()
+    app = App(root)
+    if not app.cfg["mini"].get("open"):  # 上次是迷你模式就不顯示主視窗（App 會開迷你視窗）
+        root.deiconify()
     root.mainloop()
 
 
