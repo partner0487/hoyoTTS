@@ -11,7 +11,8 @@ CONFIG_PATH = os.path.join(ROOT, "config.json")
 
 # 區域座標以 1920×1080 為基準，實際會依遊戲畫面大小等比換算。
 DEFAULTS: dict = {
-    "models_dir": r"D:\hoyoTTS_models",
+    # 角色模型資料夾：預設放在程式旁邊的 models\（整合包解壓到哪都能用；可以在「設定」改到別的 SSD）
+    "models_dir": os.path.join(ROOT, "models"),
     "game": "原神",
     "lang": "中文",
     "process_name": "GenshinImpact.exe",
