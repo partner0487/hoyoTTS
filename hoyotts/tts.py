@@ -18,7 +18,7 @@ from .voices import Voice
 
 
 # 要跟 tts_server.py 的 SERVER_VERSION 一致；背景已有的伺服器版本不同時會重開
-SERVER_VERSION = 2
+SERVER_VERSION = 3
 
 
 class TTSServer:

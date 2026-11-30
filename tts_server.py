@@ -148,13 +148,69 @@ def _default_cache_size() -> int:
     return 4 if gb >= 16 else 2 if gb >= 10 else 1
 
 
+def _speed_up_sovits_load(tp) -> None:
+    """角色不在快取時，載入 SoVITS 從約 2 秒縮到 0.8 秒左右。
+
+    角色的 SoVITS 是 LoRA，每次載入都要先讀底模（s2Gv4.pth，約 770MB）再合併。
+    這裡把底模留在記憶體（load_state_dict 是把數值複製進模型，不會改到這份字典，可以重複用），
+    並跳過建模型時用不到的隨機初始化。
+    """
+    from GPT_SoVITS.TTS_infer_pack import TTS as tts_mod
+
+    def key_of(path):
+        return os.path.normcase(os.path.abspath(path))
+
+    bases = {key_of(c["vits_weights_path"]) for c in tp.configs.default_configs.values()
+             if c.get("vits_weights_path")}
+    kept = {}
+    orig = tts_mod.load_sovits_new
+
+    def load(path):
+        k = key_of(path)
+        if k not in bases:
+            return orig(path)
+        if k not in kept:
+            kept.clear()  # 只留一份底模
+            kept[k] = orig(path)
+        return kept[k]
+
+    tts_mod.load_sovits_new = load
+
+    # 建 SoVITS 模型時 PyTorch 會先把每層權重隨機初始化（約 1 秒），
+    # 但接著就會被底模整份蓋掉（底模涵蓋所有參數），所以建模型時跳過初始化。
+    import contextlib
+
+    @contextlib.contextmanager
+    def no_init():
+        names = ("uniform_", "normal_", "kaiming_uniform_", "kaiming_normal_", "xavier_uniform_",
+                 "xavier_normal_", "trunc_normal_", "orthogonal_")
+        saved = {n: getattr(torch.nn.init, n) for n in names}
+        for n in names:
+            setattr(torch.nn.init, n, lambda tensor, *a, **k: tensor)
+        try:
+            yield
+        finally:
+            for n, f in saved.items():
+                setattr(torch.nn.init, n, f)
+
+    real_v3 = tts_mod.SynthesizerTrnV3
+
+    def build_v3(*args, **kwargs):
+        with no_init():
+            return real_v3(*args, **kwargs)
+
+    tts_mod.SynthesizerTrnV3 = build_v3
+
+
+_speed_up_sovits_load(tts_pipeline)
+
 VOICE_CACHE = int(os.environ.get("HOYOTTS_VOICE_CACHE") or _default_cache_size())
 if VOICE_CACHE > 0 and torch.cuda.is_available():
     _install_voice_cache(tts_pipeline, VOICE_CACHE)
 
 
 # hoyoTTS 用來確認伺服器是不是這一版（舊版留在背景的伺服器沒有快取，要重開）
-SERVER_VERSION = 2
+SERVER_VERSION = 3
 
 
 @APP.get("/hoyotts")
