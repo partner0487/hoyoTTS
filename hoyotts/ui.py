@@ -1017,9 +1017,13 @@ class MiniWindow:
         w.update_idletasks()
         _no_activate(w)
         w.geometry(f"+{anchor[0] - px(self.WIDTH) - 8}+{anchor[1] + 8}")
-        self._hwnd = int(w.wm_frame(), 16)
         self.update(app.engine.state)
         w.deiconify()
+        # 由 Tk 顯示過之後才開始自動顯示／隱藏：在這之前用 SetWindowPos 顯示，Tk 排好的位置會被跳過，
+        # 視窗跑到 (0, 0)
+        w.update_idletasks()
+        self._hwnd = int(w.wm_frame(), 16)
+        self._raised_at = time.time()
 
     def _button(self, parent, text, command, tip):
         b = tk.Label(parent, text=text, font=(UI_FONT, 11), width=2, bg=BLUE_SOFT, fg=BLUE_DARK, cursor="hand2")
