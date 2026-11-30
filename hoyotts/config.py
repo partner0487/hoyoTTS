@@ -55,6 +55,8 @@ DEFAULTS: dict = {
     "close_action": "ask",
     # 遇到沒有語音包的角色：先查下載清單有沒有；True＝有就自動在背景下載，False＝只提示
     "auto_download_missing": False,
+    # 開啟時查 GitHub 有沒有新版本（有的話標題列會出現提示）
+    "check_update": True,
     # 介面大小（1.0＝100%）：字和視窗一起放大縮小，重開程式後生效
     "ui_scale": 1.0,
     # 迷你視窗（開啟時放在遊戲螢幕右上角）：open＝下次開啟時直接用迷你視窗；

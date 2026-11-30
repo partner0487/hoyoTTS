@@ -104,6 +104,9 @@ def main() -> None:
         robocopy(env, os.path.join(pkg, "runtime"), RUNTIME_SKIP_DIRS, ["*.pyc"])
     else:
         print("[3/4] runtime：略過", flush=True)
+    # runtime 不完整就停：不然會做出（甚至壓縮出）一個開不起來的整合包
+    if not os.path.exists(os.path.join(pkg, "runtime", "pythonw.exe")):
+        raise SystemExit(f"錯誤：{pkg}\\runtime 不存在或不完整。請拿掉 --skip-runtime 重新建置。")
 
     print("[4/4] hoyoTTS.exe", flush=True)
     build_launcher(os.path.join(pkg, "hoyoTTS.exe"))

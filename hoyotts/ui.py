@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
+from . import __version__
 from . import voices as V
 from .config import ROOT, load_config, save_config
 from .engine import Engine, t2s
@@ -173,7 +174,7 @@ class App:
         self.mini: MiniWindow | None = None
         self._phase: str | None = None
 
-        root.title("hoyoTTS")
+        root.title(f"hoyoTTS v{__version__}")
         ico = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "icon.ico")
         if os.path.exists(ico):
             try:
@@ -216,6 +217,8 @@ class App:
         if self.cfg["mini"].get("open"):
             root.after(400, self.open_mini)
         root.after(1000, self._startup_checks)
+        if self.cfg.get("check_update", True):
+            root.after(3000, self._check_update)
 
     # ---------- 版面 ----------
     def _light(self, parent, text):
@@ -237,6 +240,10 @@ class App:
         top.pack(fill="x")
         ttk.Label(top, text="hoyoTTS", style="Title.TLabel").pack(side="left")
         ttk.Label(top, text="原神劇情語音朗讀", style="HeaderMuted.TLabel").pack(side="left", padx=(10, 0), pady=(5, 0))
+        ttk.Label(top, text=f"v{__version__}", style="HeaderMuted.TLabel").pack(side="left", padx=(8, 0), pady=(5, 0))
+        # 有新版本時才顯示（點了開下載頁）
+        self.l_update = tk.Label(top, text="", font=FONT_BOLD, bg=PINK, fg="#ffffff", padx=10, pady=2, bd=0,
+                                 cursor="hand2")
         self.l_phase = tk.Label(top, text="", font=FONT_BOLD, padx=14, pady=3, bd=0)
         self.l_phase.pack(side="right")
         self.l_phase_hint = ttk.Label(top, text="", style="HeaderMuted.TLabel")
@@ -834,6 +841,25 @@ class App:
             return
         self.log(f"下載「{name}」的語音包…")
         self._queue_download(m.name)
+
+    # ---------- 新版本 ----------
+    def _check_update(self):
+        from . import update
+
+        def run():
+            found = update.check()
+            if found:
+                self.root.after(0, lambda: self._show_update(*found))
+
+        threading.Thread(target=run, name="update-check", daemon=True).start()
+
+    def _show_update(self, tag: str, url: str):
+        import webbrowser
+
+        self.log(f"有新版本 {tag}（目前 v{__version__}）：{url}")
+        self.l_update.config(text=f"有新版本 {tag}，點這裡下載")
+        self.l_update.bind("<Button-1>", lambda e: webbrowser.open(url))
+        self.l_update.pack(side="left", padx=(12, 0), pady=(4, 0))
 
     # ---------- 開啟時的檢查 ----------
     def _startup_checks(self):
