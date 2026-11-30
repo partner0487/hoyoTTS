@@ -94,6 +94,22 @@ def same_line(a: tuple | None, b: tuple) -> bool:
     return a is not None and a[0] == b[0] and _similar(a[1], b[1]) >= 85
 
 
+def line_extension(spoken: tuple | None, cur: tuple) -> str:
+    """畫面上的台詞是不是「念過的那句再多幾個字」，是的話回傳多出來的部分，否則回傳空字串。
+    兩行的台詞打字時，第一行打完可能停一下，被當成完整的一句先念了；第二行出現後整句跟念過的相似度
+    還是很高（>85），會被當成同一句不念。這時只要把多出來的念完就好。"""
+    from rapidfuzz import fuzz
+
+    if spoken is None or spoken[0] != cur[0] or len(cur[1]) <= len(spoken[1]):
+        return ""
+    al = fuzz.partial_ratio_alignment(spoken[1], cur[1])
+    # 念過的要對上整句的開頭
+    if al is None or al.score < 85 or al.dest_start > 2:
+        return ""
+    rest = cur[1][al.dest_end:]
+    return rest if len(_SPEAKABLE.findall(rest)) >= 2 else ""
+
+
 def same_options(a: list[str] | None, b: list[str], strict: bool = False) -> bool:
     """是不是同一組對話選項。選項背後是亮色場景時 OCR 偶爾會整個漏掉一項，
     所以不比整串字：較少的那組每一項都要在另一組找到相似的（≥80）。
@@ -138,6 +154,8 @@ class Utterance:
     gen: int
     note: str = ""
     items: list[str] = field(default_factory=list)  # 選項（kind="options"）
+    # 接續念的後半句（text 只有新多出來的字）：畫面上的整句，自動過劇情比對和重念用
+    full: str = ""
     # 選項和台詞同時合成時，選項要等這句（台詞）排進播放佇列後才能排，念的順序才不會反過來
     after: "Utterance | None" = field(default=None, repr=False, compare=False)
     queued: threading.Event = field(default_factory=threading.Event, repr=False, compare=False)  # 已排進播放或已放棄
@@ -303,7 +321,7 @@ class Engine:
         u = self._last_line
         if u:
             self.interrupt()
-            self._enqueue(Utterance(u.kind, u.speaker, u.text, u.voice, self._gen, u.note))
+            self._enqueue(Utterance(u.kind, u.speaker, u.full or u.text, u.voice, self._gen, u.note))
 
     def speak_test(self, text: str, voice_name: str) -> None:
         v = self.library.get(voice_name)
@@ -415,6 +433,7 @@ class Engine:
 
     def _watch_loop(self) -> None:
         last_key, count = None, 0
+        exact = 0  # 台詞長度連續幾幀完全沒變（判斷接續的後半句用，比 count 嚴格）
         spoken_key = None
         last_opts, opt_count, spoken_opts = None, 0, None
         out_since = opts_gone_since = None
@@ -439,7 +458,9 @@ class Engine:
                         self.state.name, self.state.text, self.state.options = st.name, st.text, st.options
                         self.state.black = st.black
                         key = (st.name, st.text)
-                        count = count + 1 if is_stable(last_key, key) else 1
+                        stable = is_stable(last_key, key)
+                        count = count + 1 if stable else 1
+                        exact = exact + 1 if stable and len(last_key[1]) == len(st.text) else 1
                         last_key = key
                         if st.text and not same_line(spoken_key, key):
                             self._preload(st.name)  # 台詞還在打字：先載這個角色的聲音
@@ -447,6 +468,12 @@ class Engine:
                             spoken_key = key
                             spoken_opts = None  # 新台詞之後的選項要重新念
                             self._on_line(st.name, st.text)
+                        elif st.text and exact >= self.cfg["stable_frames"] + 1:
+                            # 打字中每幀只多一兩個字也會被 is_stable 當成穩定，所以要長度完全不變
+                            rest = line_extension(spoken_key, key)
+                            if rest:
+                                spoken_key = key
+                                self._on_continue(st.name, st.text, rest)
                         okey = list(st.options)
                         now = time.time()
                         if okey:
@@ -490,6 +517,18 @@ class Engine:
         tail = float(self.cfg.get("finish_tail", 0) or 0)
         self.interrupt(keep_playing=tail > 0 and self.remaining() <= tail)
         u = Utterance("line", name, text, v, self._gen, note)
+        self._last_line = u
+        self._enqueue(u)
+
+    def _on_continue(self, name: str, full: str, rest: str) -> None:
+        """念過的那句又多出字（兩行台詞的第二行）：不打斷，把多出來的排在後面念。"""
+        v, note = self.resolve_voice(name)
+        if v is None:
+            return
+        self.log(f"{name or '（旁白）'}（接續）：{rest}  [{v.name}{'，' + note if note else ''}]")
+        if self.state.paused:
+            return
+        u = Utterance("line", name, rest, v, self._gen, note, full=full)
         self._last_line = u
         self._enqueue(u)
 
@@ -679,7 +718,7 @@ class Engine:
         t_seen, recent = self._opts_seen
         options = s.options or (recent if time.time() - t_seen <= 1.0 else [])
         if u.kind == "line":
-            if not s.text or _similar(s.text, u.text) < 85:
+            if not s.text or _similar(s.text, u.full or u.text) < 85:
                 return  # 畫面已經換句了
             action = "options" if options else "click"
             if action == "options" and self.cfg.get("read_options", True):
