@@ -28,7 +28,8 @@ DEFAULTS: dict = {
     "ocr_engine": "rapid",
     "volume": 1.0,
     "speed": 1.0,
-    "sample_steps": 32,
+    # SoVITS v4 解碼步數：16 跟 32 聽不出差別，合成約快 30–40%；想要最好的音質可以改回 32
+    "sample_steps": 16,
     # 一句台詞切成幾段後，最多幾段一起合成（同時算比一段一段快，4090 上長句約快一半；音質一樣）
     "batch_size": 4,
     "poll_interval": 0.15,  # 秒

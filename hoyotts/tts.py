@@ -124,7 +124,7 @@ class TTSClient:
         if r.status_code != 200:
             raise RuntimeError(f"{endpoint} 失敗：{r.text[:200]}")
 
-    def synth(self, text: str, voice: Voice, speed: float = 1.0, sample_steps: int = 32,
+    def synth(self, text: str, voice: Voice, speed: float = 1.0, sample_steps: int = 16,
               batch_size: int = 4) -> tuple[np.ndarray, int]:
         """回傳 (float32 音訊, 取樣率)。同一角色連續說話不會重載權重；
         換角色時伺服器（tts_server.py）會留著最近用過的幾個角色，換回來幾乎不用時間。"""
