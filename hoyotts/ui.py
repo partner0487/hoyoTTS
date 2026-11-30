@@ -771,7 +771,11 @@ def run() -> None:
     except Exception:
         pass
     root = tk.Tk()
+    # 先藏起來，圖示設好再顯示：視窗一出現工作列就會抓圖示，
+    # 那時還是 Tk 預設的 16px，以系統管理員身分執行時工作列不一定會再更新，就一直是糊的
+    root.withdraw()
     App(root)
+    root.deiconify()
     root.mainloop()
 
 
