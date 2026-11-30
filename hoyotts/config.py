@@ -49,8 +49,10 @@ DEFAULTS: dict = {
                   "click": [960, 950], "option_key": "F"},
     # 各角色模型音量不一：統一到差不多的音量（每個角色各自記平均音量，句子裡的輕重照舊）
     "normalize": True,
-    # 按視窗的 X：True＝縮到右下角系統匣（從系統匣選單結束），False＝結束程式
-    "close_to_tray": True,
+    # 按視窗的 X："ask"＝每次詢問，"tray"＝縮到右下角系統匣（從系統匣選單結束），"exit"＝結束程式
+    "close_action": "ask",
+    # 遇到沒有語音包的角色：先查下載清單有沒有；True＝有就自動在背景下載，False＝只提示
+    "auto_download_missing": False,
     # 介面大小（1.0＝100%）：字和視窗一起放大縮小，重開程式後生效
     "ui_scale": 1.0,
     # 迷你視窗（開啟時放在遊戲螢幕右上角）：open＝下次開啟時直接用迷你視窗；

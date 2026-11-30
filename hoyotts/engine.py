@@ -266,6 +266,12 @@ class Engine:
         self.capture = GameCapture((cfg["process_name"], "GenshinImpact.exe", "YuanShen.exe"))
         self.reader: DialogueReader | None = None
         self.unmatched: dict[str, int] = {}  # 找不到模型的角色名 → 出現次數，給 UI 顯示
+        # 找不到模型、但下載清單上有的角色：角色名 → RemoteModel（UI 顯示「可下載」、可以自動下載）
+        self.downloadable: dict = {}
+        self.on_downloadable: Callable[[str, object], None] | None = None  # UI 設定：發現可下載的角色時呼叫
+        self._remote: dict | None = None  # 下載清單（正規化的名字 → RemoteModel），每次開啟只抓一次
+        self._remote_checked: set[str] = set()
+        self._remote_lock = threading.Lock()
         self._q: queue.Queue[Utterance] = queue.Queue()
         self._play_q: queue.Queue = queue.Queue()
         self._synthesizing = False
@@ -390,6 +396,11 @@ class Engine:
 
     def reload_voices(self, quiet: bool = False) -> None:
         self.library = VoiceLibrary(self.cfg["models_dir"], self.cfg["game"], self.cfg["lang"], self.cfg.get("aliases"))
+        # 剛下載好的角色：不再算「沒對應到」
+        for k in [k for k in self.unmatched if self.library.match(t2s(k))]:
+            self.unmatched.pop(k, None)
+            self.downloadable.pop(k, None)
+            self._remote_checked.discard(k)
         if not quiet:
             self.log(f"已載入 {len(self.library.names())} 個角色模型")
 
@@ -405,7 +416,36 @@ class Engine:
             return v, ""
         if record:
             self.unmatched[name] = self.unmatched.get(name, 0) + 1
-        return self.library.get(voices["fallback"]), "後備"
+            self._check_remote(name)
+        return self.library.get(voices["fallback"]), "後備，有語音包可下載" if name in self.downloadable else "後備"
+
+    def _check_remote(self, name: str) -> None:
+        """找不到模型的角色：在背景查下載清單有沒有這個角色（每個角色只查一次，清單只抓一次）。"""
+        if name in self._remote_checked:
+            return
+        self._remote_checked.add(name)
+
+        def run():
+            from . import voices as V
+
+            with self._remote_lock:
+                if self._remote is None:
+                    try:
+                        remote = V.list_remote(self.cfg["game"], self.cfg["lang"])
+                    except Exception as e:
+                        self._remote_checked.discard(name)  # 之後再試
+                        self.log(f"查詢可下載的語音包失敗：{e}")
+                        return
+                    self._remote = {V.normalize(m.name): m for m in remote}
+            key = V.normalize(t2s(name))
+            m = self._remote.get(key) or self._remote.get(V.normalize(V.BUILTIN_ALIASES.get(key, "")))
+            if m is None:
+                return
+            self.downloadable[name] = m
+            if self.on_downloadable:
+                self.on_downloadable(name, m)
+
+        threading.Thread(target=run, name="remote-check", daemon=True).start()
 
     def _preload(self, name: str) -> None:
         """台詞打字動畫還在跑時，角色名已經出現了：趁伺服器空著先切換到這個角色的聲音，
