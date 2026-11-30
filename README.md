@@ -7,7 +7,11 @@
 <p align="center">擷取原神的遊戲畫面，用 OCR 辨識劇情對話的角色和台詞，再用本機的 GPT-SoVITS 角色語音模型念出來。</p>
 
 <p align="center">
-  <img src="assets/screenshot.png" width="720" alt="hoyoTTS 介面">
+  <img src="assets/game.jpg" width="720" alt="原神劇情對話畫面">
+  <br>
+  <img src="assets/screenshot.png" width="720" alt="hoyoTTS 介面：正在用派蒙的聲音朗讀同一句台詞">
+  <br>
+  <sub>上：遊戲裡的劇情對話；下：hoyoTTS 辨識出角色和台詞，用派蒙的語音模型朗讀，並開著自動過劇情。</sub>
 </p>
 
 ---
