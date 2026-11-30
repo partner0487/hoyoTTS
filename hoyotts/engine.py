@@ -250,6 +250,9 @@ class Engine:
         self.state = EngineState()
         self._loud: dict[str, float] = {}  # 角色 → 平均音量（dB），統一音量用
         self._last_end = 0.0  # 上一段念完的時間（選項前停頓用）
+        self._warmed: set[str] = set()  # 已經暖機過的聲音
+        self._warming = False
+        self._opt_thread: threading.Thread | None = None
         self.library = VoiceLibrary(cfg["models_dir"], cfg["game"], cfg["lang"], cfg.get("aliases"),
                                     cfg.get("traveler", "空"))
         self.server = TTSServer(cfg["server"]["host"], cfg["server"]["port"], log=log)
@@ -307,7 +310,8 @@ class Engine:
             threading.Thread(target=self._play_loop, name="player", daemon=True),
         ]
         if self.cfg["server"].get("parallel_options", True):
-            self._threads += [threading.Thread(target=self._opt_server_thread, name="opt-server", daemon=True),
+            self._opt_thread = threading.Thread(target=self._opt_server_thread, name="opt-server", daemon=True)
+            self._threads += [self._opt_thread,
                               threading.Thread(target=self._opt_speak_loop, name="opt-synth", daemon=True)]
         for t in self._threads:
             t.start()
@@ -492,10 +496,17 @@ class Engine:
         # 暖機順便把最常出現的聲音（旁白、派蒙、後備）先載進伺服器的快取，劇情裡換到它們時就不用再等載入。
         if self.server.proc is None:
             return
+        self._warm_up()
+
+    def _warm_up(self) -> None:
+        """把最常出現的聲音（旁白、派蒙、後備）各合成一句，載進伺服器的快取；已經暖過的跳過。"""
         names = []
         for n in (self.cfg["voices"]["narrator"], "派蒙", self.cfg["voices"]["fallback"]):
-            if n not in names and self.library.get(n):
+            if n not in names and n not in self._warmed and self.library.get(n):
                 names.append(n)
+        if not names:
+            return
+        self.log(f"TTS 暖機中：{'、'.join(names)}（第一次合成要先載入模型）…")
         t, done = time.time(), []
         for n in names:
             if not self._q.empty() or self._stop.is_set():  # 有台詞要念了，先念台詞
@@ -506,8 +517,30 @@ class Engine:
                 self.log(f"TTS 暖機失敗：{e}")
                 return
             done.append(n)
+            self._warmed.add(n)
         if done:
             self.log(f"TTS 暖機完成，已預先載入：{'、'.join(done)}（{time.time() - t:.1f} 秒）")
+
+    def models_added(self) -> None:
+        """下載好新的角色模型之後呼叫（例如第一次開啟、下載完基本角色）：
+        開啟時沒有模型而沒做的暖機現在補做；選項專用伺服器沒開成的話現在開。"""
+        if not self.state.running:
+            return
+        if self._server_ready.is_set() and not self._warming:
+            self._warming = True
+
+            def run():
+                try:
+                    self._warm_up()
+                finally:
+                    self._warming = False
+
+            threading.Thread(target=run, name="warmup", daemon=True).start()
+        if (self.cfg["server"].get("parallel_options", True) and not self._opt_ready.is_set()
+                and not (self._opt_thread and self._opt_thread.is_alive())
+                and self.library.get(self.cfg["voices"]["options"])):
+            self._opt_thread = threading.Thread(target=self._opt_server_thread, name="opt-server", daemon=True)
+            self._opt_thread.start()
 
     def _opt_server_thread(self) -> None:
         """主伺服器好了以後再開選項專用的伺服器（同時啟動會互搶 GPU 和記憶體），先載好選項的聲音。

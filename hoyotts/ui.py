@@ -742,7 +742,7 @@ class App:
                                      progress=lambda n, a, b: self.dl_progress.__setitem__(n, (a, b)))
             self.dl_progress.clear()
             self.log("下載停止" if self.dl_stop.is_set() else ("下載失敗：" + "、".join(failed) if failed else "下載完成"))
-            self.root.after(0, self._reload_voices)
+            self.root.after(0, self._after_download)
 
         self.dl_total, self.dl_done = 0, 0
         self.dl_thread = threading.Thread(target=run, daemon=True)
@@ -815,6 +815,11 @@ class App:
             return
         names, self._dl_pending = self._dl_pending, []
         self.download_all(names)
+
+    def _after_download(self):
+        """重新載入模型；第一次下載的話順便暖機、開選項伺服器（開啟時沒有模型就沒做）。"""
+        self._reload_voices()
+        self.engine.models_added()
 
     def _download_selected_unmatched(self):
         sel = self.lb_unmatched.curselection()
