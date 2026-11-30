@@ -826,10 +826,19 @@ def set_window_icon(root: tk.Tk, ico: str) -> None:
         win11 = sys.getwindowsversion().build >= 22000
         big = round((24 if win11 else 32) * dpi / 96)
         small = round(16 * dpi / 96)
+        handles = {}
         for which, size in ((1, big), (0, small)):  # ICON_BIG、ICON_SMALL
             h = u32.LoadImageW(None, ico, 1, size, size, 0x10)  # IMAGE_ICON、LR_LOADFROMFILE
             if h:
+                handles[which] = h
                 u32.SendMessageW(ctypes.c_void_p(hwnd), 0x80, ctypes.c_void_p(which), ctypes.c_void_p(h))  # WM_SETICON
+        # 以系統管理員身分執行時，工作列（非管理員的 explorer）不用上面設的視窗圖示，
+        # 改拿視窗類別的「小」圖示（Tk 設的 16px）放大成 36px，所以很糊。類別的大小圖示都換成工作列那張。
+        if 1 in handles:
+            u32.SetClassLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+            u32.SetClassLongPtrW.restype = ctypes.c_void_p
+            for idx in (-14, -34):  # GCLP_HICON、GCLP_HICONSM
+                u32.SetClassLongPtrW(ctypes.c_void_p(hwnd), idx, ctypes.c_void_p(handles[1]))
     except Exception:
         pass
 
