@@ -1,8 +1,9 @@
 """產生免安裝整合包資料夾：hoyoTTS.exe + runtime（Python 環境）+ 程式 + GPT-SoVITS（含底模）。
 
-    python tools/build_package.py E:\\hoyoTTS_build
+    python tools/build_package.py E:\\hoyoTTS_build [--archive]
 
-會產生 <輸出>\\hoyoTTS-v<版本>\\。角色模型不放進去（CC-BY-NC，禁止二次散布），使用者開啟後在程式裡下載。
+會產生 <輸出>\\hoyoTTS-v<版本>\\；--archive 再用 7-Zip 壓成每份 1.9GB 的分割壓縮檔
+（GitHub Release 單一檔案上限 2GB），使用者用 7-Zip／WinRAR 開 .7z.001 解壓。角色模型不放進去（CC-BY-NC，禁止二次散布），使用者開啟後在程式裡下載。
 要用 hoyoTTS 的 conda 環境執行：runtime 就是複製執行這個腳本的 Python 環境。
 """
 
@@ -57,10 +58,31 @@ def build_launcher(dst_exe: str) -> None:
         raise RuntimeError("編譯啟動器失敗：\n" + r.stdout + r.stderr)
 
 
+SEVEN_ZIP = r"C:\Program Files\7-Zip\7z.exe"
+VOLUME = "1900m"  # GitHub Release 單一檔案上限 2GB
+
+
+def make_archive(pkg: str) -> list[str]:
+    """把整合包資料夾壓成 <資料夾>.7z.001、.002…（舊的分割檔先刪掉，免得混到上一次的）。"""
+    if not os.path.exists(SEVEN_ZIP):
+        raise RuntimeError(f"找不到 7-Zip（{SEVEN_ZIP}），請先安裝：winget install 7zip.7zip")
+    out_dir, name = os.path.dirname(pkg), os.path.basename(pkg)
+    for f in os.listdir(out_dir):
+        if f.startswith(name + ".7z."):
+            os.remove(os.path.join(out_dir, f))
+    r = subprocess.run([SEVEN_ZIP, "a", "-t7z", "-mx=7", "-mmt=on", f"-v{VOLUME}", "-bso0", "-bsp0",
+                        os.path.join(out_dir, name + ".7z"), pkg],
+                       capture_output=True, text=True, encoding="mbcs", errors="replace")
+    if r.returncode != 0:
+        raise RuntimeError("7-Zip 壓縮失敗：\n" + r.stdout[-2000:] + r.stderr[-2000:])
+    return sorted(os.path.join(out_dir, f) for f in os.listdir(out_dir) if f.startswith(name + ".7z."))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("out", help="輸出資料夾，例如 E:\\hoyoTTS_build")
     ap.add_argument("--skip-runtime", action="store_true", help="不重新複製 runtime（只更新程式，測試用）")
+    ap.add_argument("--archive", action="store_true", help="再用 7-Zip 壓成分割壓縮檔（發布用）")
     args = ap.parse_args()
 
     pkg = os.path.join(args.out, f"hoyoTTS-v{__version__}")
@@ -88,6 +110,14 @@ def main() -> None:
 
     size = sum(os.path.getsize(os.path.join(dp, f)) for dp, _, fs in os.walk(pkg) for f in fs)
     print(f"完成：{pkg}（{size / 2**30:.1f} GB，{time.time() - t0:.0f} 秒）", flush=True)
+    if args.archive:
+        print("[壓縮] 7-Zip 分割壓縮（要十幾分鐘）", flush=True)
+        t1 = time.time()
+        vols = make_archive(pkg)
+        for v in vols:
+            print(f"  {os.path.basename(v)}  {os.path.getsize(v) / 2**30:.2f} GB", flush=True)
+        print(f"壓縮完成：{len(vols)} 份，共 {sum(map(os.path.getsize, vols)) / 2**30:.2f} GB"
+              f"（{time.time() - t1:.0f} 秒）", flush=True)
 
 
 if __name__ == "__main__":

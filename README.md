@@ -47,15 +47,33 @@ hoyoTTS 旨在解決這些問題，自動偵測劇情文字並生成 AI 配音�
 
 ## 系統需求
 
-- Windows 10/11
-- NVIDIA 顯示卡（建議 8GB 以上顯示記憶體；在 RTX 4090 上一句約 2–4 秒）
+- Windows 10/11（64 位元）
+- **NVIDIA 顯示卡**，驅動程式 **570 版以上**（[下載最新驅動](https://www.nvidia.com/drivers/)）；顯示記憶體至少 6GB，建議 8GB 以上（遊戲本身也要用）。在 RTX 4090 上一句約 1–2 秒開始念
 - 原神 PC 版，**繁體中文**介面，16:9 畫面（以 1920×1080 量測，其他 16:9 解析度會等比換算）
-- [Anaconda / Miniconda](https://docs.conda.io/)
-- 角色模型全部下載約 52GB（可以只下載需要的角色）；**建議放在 SSD**，放在傳統硬碟上換角色時載入權重要十幾秒
+- 硬碟空間：程式約 10GB；角色模型每個約 220MB（全部約 52GB，可以只下載需要的）。**建議放在 SSD**，放在傳統硬碟上換角色時載入要十幾秒
+- 以**系統管理員身分**執行（開啟時會跳出 UAC）：原神是系統管理員身分，一般權限送給它的快捷鍵和自動過劇情會被 Windows 擋掉
 
 ---
 
 ## 安裝
+
+### 一般使用者：下載整合包（推薦）
+
+整合包已經包含 Python、PyTorch、GPT-SoVITS 和底模，不用另外安裝任何東西。
+
+1. 到 [Releases](https://github.com/partner0487/hoyoTTS/releases) 下載最新版的**所有**分割檔（`hoyoTTS-vX.Y.Z.7z.001`、`.002`…），放在同一個資料夾。
+2. 用 [7-Zip](https://www.7-zip.org/) 或 WinRAR 開啟 `.7z.001`，解壓縮到你想放的地方（建議 SSD，路徑可以有中文）。
+3. 執行解壓出來的 `hoyoTTS.exe`：
+   - Windows 跳出「Windows 已保護您的電腦」（SmartScreen）：按「**其他資訊**」→「**仍要執行**」。程式沒有付費的程式碼簽章，所以會出現這個警告。
+   - 跳出 UAC 詢問：按「**是**」（原因見上面的系統需求）。
+4. 第一次開啟會檢查顯示卡和驅動，並詢問要不要下載基本的角色聲音（空、荧、旁白、派蒙，約 880MB）。按「是」，下載完會自動暖機。
+5. 旅行者選妹妹的話，到「設定」把旅行者改成熒。其他角色可以在「模型下載」分頁下載，或在設定裡開啟「遇到沒有語音包的角色時自動下載」。
+
+更新版本：下載新的整合包解壓到新資料夾，把舊資料夾裡的 `config.json` 和 `models\` 搬過去即可（或在「設定」把模型資料夾指到舊的位置）。
+
+### 從原始碼安裝（開發者）
+
+需要 [Anaconda / Miniconda](https://docs.conda.io/)。
 
 ```powershell
 git clone --recursive https://github.com/partner0487/hoyoTTS.git
@@ -83,6 +101,14 @@ python tools/setup_gsv.py
 ```
 
 已經 clone 過但沒有 `--recursive`：執行 `git submodule update --init`。
+
+自己做整合包（需要 [7-Zip](https://www.7-zip.org/)）：
+
+```powershell
+python tools/build_package.py E:\hoyoTTS_build --archive
+```
+
+會把目前的 conda 環境複製成 `runtime\`、編譯啟動器 `hoyoTTS.exe`，再壓成每份 1.9GB 的分割檔（GitHub Release 單一檔案上限 2GB）。角色模型不會放進去（授權禁止二次散布）。
 
 ### 下載角色模型
 
