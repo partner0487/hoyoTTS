@@ -17,6 +17,10 @@ from .config import ROOT
 from .voices import Voice
 
 
+# 要跟 tts_server.py 的 SERVER_VERSION 一致；背景已有的伺服器版本不同時會重開
+SERVER_VERSION = 2
+
+
 class TTSServer:
     """用 tts_server.py 在背景啟動 api_v2；如果已經有伺服器在跑就直接用。"""
 
@@ -35,10 +39,36 @@ class TTSServer:
         except requests.RequestException:
             return False
 
+    def version(self) -> int:
+        """伺服器的 hoyoTTS 版本；舊版沒有 /hoyotts，回傳 0。"""
+        try:
+            r = requests.get(f"{self.base}/hoyotts", timeout=2)
+            return int(r.json().get("version", 0)) if r.status_code == 200 else 0
+        except (requests.RequestException, ValueError):
+            return 0
+
+    def _shutdown_existing(self, timeout: float = 15) -> bool:
+        try:
+            requests.get(f"{self.base}/control", params={"command": "exit"}, timeout=2)
+        except requests.RequestException:
+            pass
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            if not self.alive():
+                return True
+            time.sleep(0.5)
+        return False
+
     def start(self, timeout: float = 300) -> bool:
         if self.alive():
-            self.log(f"{self.label}已在執行")
-            return True
+            if self.version() == SERVER_VERSION:
+                self.log(f"{self.label}已在執行")
+                return True
+            # 之前留在背景的舊版伺服器（例如更新程式前開的）：關掉改開新的
+            self.log(f"{self.label}是舊版，重新啟動…")
+            if not self._shutdown_existing():
+                self.log(f"{self.label}關不掉，繼續用舊版")
+                return True
         env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
         # conda 環境的 ffmpeg 在 Library\bin，沒用 conda activate 啟動時要自己加
         lib_bin = os.path.join(os.path.dirname(sys.executable), "Library", "bin")
@@ -94,8 +124,10 @@ class TTSClient:
         if r.status_code != 200:
             raise RuntimeError(f"{endpoint} 失敗：{r.text[:200]}")
 
-    def synth(self, text: str, voice: Voice, speed: float = 1.0, sample_steps: int = 32) -> tuple[np.ndarray, int]:
-        """回傳 (float32 音訊, 取樣率)。同一角色連續說話不會重載權重（換角色約 3 秒）。"""
+    def synth(self, text: str, voice: Voice, speed: float = 1.0, sample_steps: int = 32,
+              batch_size: int = 4) -> tuple[np.ndarray, int]:
+        """回傳 (float32 音訊, 取樣率)。同一角色連續說話不會重載權重；
+        換角色時伺服器（tts_server.py）會留著最近用過的幾個角色，換回來幾乎不用時間。"""
         import soundfile as sf
 
         with self._lock:
@@ -106,7 +138,7 @@ class TTSClient:
             r = requests.post(f"{self.base}/tts", json={
                 "text": text, "text_lang": "zh",
                 "ref_audio_path": voice.ref_audio, "prompt_text": voice.ref_text, "prompt_lang": "zh",
-                "text_split_method": "cut5", "batch_size": 1, "media_type": "wav",
+                "text_split_method": "cut5", "batch_size": batch_size, "media_type": "wav",
                 "speed_factor": speed, "sample_steps": sample_steps,
             }, timeout=300)
         if r.status_code != 200:

@@ -51,6 +51,117 @@ g = runpy.run_path(sys.argv[0], run_name="hoyotts_api_v2")
 APP, tts_pipeline = g["APP"], g["tts_pipeline"]
 
 
+def _install_voice_cache(tp, size: int) -> None:
+    """換角色時把剛才的模型留在顯示卡上，換回來時直接切回去，不重讀硬碟。
+
+    原本每次 set_gpt_weights／set_sovits_weights 都要：讀 GPT 權重兩次（模型＋加速用的 CUDA graph）、
+    讀 SoVITS 底模和角色 LoRA 再合併、重算參考音。劇情常常兩個角色輪流說話，每句因此多 8 秒左右。
+    這裡保留最近 size 個角色（每個約 0.6GB 顯示記憶體），超過就丟掉最久沒用的。
+    """
+    import collections
+
+    from GPT_SoVITS.TTS_infer_pack import TTS as tts_mod  # noqa: F401  確認模組已載入
+
+    cfg = tp.configs
+    T2S_CFG = ("t2s_weights_path", "hz", "max_sec", "mute_emb_sim_matrix")
+    VITS_CFG = ("vits_weights_path", "filter_length", "segment_size", "sampling_rate", "hop_length",
+                "win_length", "n_speakers", "semantic_frame_rate", "version", "languages", "use_vocoder")
+
+    def snap(names):
+        return {k: getattr(cfg, k, None) for k in names}
+
+    def restore(d):
+        for k, v in d.items():
+            setattr(cfg, k, v)
+
+    def key_of(path):
+        return os.path.normcase(os.path.abspath(path))
+
+    t2s_cache, vits_cache = collections.OrderedDict(), collections.OrderedDict()
+    cur = {"t2s": None, "vits": None}
+
+    def evict(cache, close):
+        while len(cache) > size:
+            _, e = cache.popitem(last=False)
+            close(e)
+            torch.cuda.empty_cache()
+
+    def close_t2s(e):
+        if e.get("accel") is not None:
+            try:
+                e["accel"].close()
+            except Exception:
+                pass
+        e.clear()
+
+    orig_t2s, orig_vits = tp.init_t2s_weights, tp.init_vits_weights
+
+    def init_t2s(weights_path):
+        k = key_of(weights_path)
+        if k == cur["t2s"]:
+            return
+        if cur["t2s"] in t2s_cache:  # 把目前的（含之後才建好的 CUDA graph）收起來
+            t2s_cache[cur["t2s"]]["accel"] = tp.t2s_accel
+            tp.t2s_accel = None
+        if k in t2s_cache:
+            e = t2s_cache[k]
+            t2s_cache.move_to_end(k)
+            tp.t2s_model, tp.t2s_accel = e["model"], e["accel"]
+            restore(e["cfg"])
+            print(f"[hoyoTTS] GPT 權重從快取切換：{weights_path}", flush=True)
+        else:
+            orig_t2s(weights_path)
+            t2s_cache[k] = {"model": tp.t2s_model, "accel": None, "cfg": snap(T2S_CFG)}
+            evict(t2s_cache, close_t2s)
+        cur["t2s"] = k
+
+    def init_vits(weights_path):
+        k = key_of(weights_path)
+        if k == cur["vits"]:
+            return
+        if cur["vits"] in vits_cache:  # 參考音的特徵跟著 SoVITS 模型存
+            vits_cache[cur["vits"]]["prompt"] = dict(tp.prompt_cache, refer_spec=list(tp.prompt_cache["refer_spec"]))
+        if k in vits_cache:
+            e = vits_cache[k]
+            vits_cache.move_to_end(k)
+            tp.vits_model, tp.is_v2pro = e["model"], e["is_v2pro"]
+            restore(e["cfg"])
+            if e.get("prompt"):
+                tp.prompt_cache.update(e["prompt"], refer_spec=list(e["prompt"]["refer_spec"]))
+            print(f"[hoyoTTS] SoVITS 權重從快取切換：{weights_path}", flush=True)
+        else:
+            orig_vits(weights_path)
+            # 參考音要用新模型重算
+            tp.prompt_cache.update(ref_audio_path=None, prompt_semantic=None, refer_spec=[])
+            vits_cache[k] = {"model": tp.vits_model, "is_v2pro": tp.is_v2pro, "cfg": snap(VITS_CFG), "prompt": None}
+            evict(vits_cache, lambda e: e.clear())
+        cur["vits"] = k
+
+    tp.init_t2s_weights, tp.init_vits_weights = init_t2s, init_vits
+
+
+def _default_cache_size() -> int:
+    """依顯示記憶體決定留幾個角色：遊戲本身也要用顯示卡，小卡少留一點。"""
+    if not torch.cuda.is_available():
+        return 0
+    gb = torch.cuda.get_device_properties(0).total_memory / 2**30
+    return 4 if gb >= 16 else 2 if gb >= 10 else 1
+
+
+VOICE_CACHE = int(os.environ.get("HOYOTTS_VOICE_CACHE") or _default_cache_size())
+if VOICE_CACHE > 0 and torch.cuda.is_available():
+    _install_voice_cache(tts_pipeline, VOICE_CACHE)
+
+
+# hoyoTTS 用來確認伺服器是不是這一版（舊版留在背景的伺服器沒有快取，要重開）
+SERVER_VERSION = 2
+
+
+@APP.get("/hoyotts")
+async def hoyotts_info():
+    return {"version": SERVER_VERSION, "voice_cache": VOICE_CACHE}
+
+
 @APP.get("/stop")
 async def stop_current():
     """中止正在合成的句子（在句子切段之間生效）。玩家點到下一句時用。"""
