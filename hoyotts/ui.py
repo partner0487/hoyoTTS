@@ -39,6 +39,9 @@ PINK_DARK = "#c4507b"
 PINK_HOVER = "#f08bb0"
 PINK_SOFT = "#fbe1ea"
 
+# 旅行者：顯示文字 → 模型名
+TRAVELERS = {"空（哥哥）": "空", "熒（妹妹）": "荧"}
+
 # 按 X 時：顯示文字 → 設定值
 CLOSE_ACTIONS = {"每次詢問": "ask", "縮到系統匣": "tray", "結束程式": "exit"}
 
@@ -338,9 +341,15 @@ class App:
         v = self.cfg["voices"]
         g = ttk.Labelframe(f, text="聲音", padding=12)
         g.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
-        rows = [("找不到模型的角色", "fallback"), ("旅行者的對話選項", "options"), ("旁白（沒有角色名）", "narrator")]
+        # 旅行者（哥哥／妹妹）：決定選項和「旅行者」台詞的聲音
+        ttk.Label(g, text="旅行者（選項的聲音）").grid(row=0, column=0, sticky="w", pady=4)
+        self.cb_traveler = ttk.Combobox(g, values=list(TRAVELERS), state="readonly", width=18)
+        self.cb_traveler.set(next((k for k, x in TRAVELERS.items() if x == self.cfg.get("traveler", "空")),
+                                  "空（哥哥）"))
+        self.cb_traveler.grid(row=0, column=1, sticky="w", padx=(10, 0))
+        rows = [(1, "找不到模型的角色", "fallback"), (2, "旁白（沒有角色名）", "narrator")]
         self.voice_combos = {}
-        for i, (label, key) in enumerate(rows):
+        for i, label, key in rows:
             ttk.Label(g, text=label).grid(row=i, column=0, sticky="w", pady=4)
             cb = self._voice_combo(g, v[key])
             cb.grid(row=i, column=1, sticky="w", padx=(10, 0))
@@ -599,6 +608,16 @@ class App:
                 if not messagebox.askyesno("hoyoTTS", f"「{name}」的模型還沒下載，仍要儲存嗎？"):
                     return
             self.cfg["voices"][key] = name
+        traveler = TRAVELERS.get(self.cb_traveler.get(), "空")
+        download_traveler = False
+        if traveler != self.cfg.get("traveler", "空") and not self.engine.library.get(traveler):
+            shown = self.cb_traveler.get().split("（")[0]
+            download_traveler = messagebox.askyesno(
+                "hoyoTTS", f"「{shown}」的語音包還沒下載（約 220MB），要現在下載嗎？\n\n沒下載之前選項會用後備聲音。",
+                parent=self.root)
+        self.cfg["traveler"] = traveler
+        self.cfg["voices"]["options"] = traveler
+        self.engine.library.traveler = traveler
         self.cfg["read_options"] = self.var_opts.get()
         self.cfg["auto_start"] = self.var_auto.get()
         self.cfg["close_action"] = CLOSE_ACTIONS.get(self.cb_close.get(), "ask")
@@ -621,6 +640,8 @@ class App:
             self._bind_hotkeys()
             self.log("快捷鍵已更新（按鈕上的文字要重開程式才會更新）")
         self.log("設定已儲存")
+        if download_traveler:
+            self._queue_download(traveler)
         if scale_changed:
             self.log(f"介面大小改成 {self.cb_scale.get()}，重新開啟 hoyoTTS 後生效")
             messagebox.showinfo("hoyoTTS", f"介面大小改成 {self.cb_scale.get()}，重新開啟 hoyoTTS 後生效。")
@@ -836,8 +857,9 @@ class App:
             names = "、".join(setup_check.STARTER_VOICES)
             if messagebox.askyesno(
                     "hoyoTTS",
-                    f"還沒有任何角色模型。\n\n要先下載基本的「{names}」嗎？（約 660MB）\n"
-                    f"空＝找不到模型的角色和旅行者選項，旁白＝沒有名字的旁白。\n\n"
+                    f"還沒有任何角色模型。\n\n要先下載基本的「{names}」嗎？（約 880MB）\n"
+                    f"空、荧＝旅行者哥哥、妹妹（選妹妹的話到「設定」把旅行者改成熒），"
+                    f"旁白＝沒有名字的旁白。\n\n"
                     f"其他角色可以之後在「模型下載」分頁下載。\n模型資料夾：{self.cfg['models_dir']}",
                     parent=self.root):
                 self.download_all(setup_check.STARTER_VOICES)

@@ -18,8 +18,8 @@ BASE_MODELS = [
     "chinese-roberta-wwm-ext-large",
     "chinese-hubert-base",
 ]
-# 沒有任何角色模型時建議先下載的（空＝後備與選項，旁白，派蒙最常出現）
-STARTER_VOICES = ["空", "旁白", "派蒙"]
+# 沒有任何角色模型時建議先下載的（空／荧＝旅行者哥哥／妹妹，也是後備；旁白；派蒙最常出現）
+STARTER_VOICES = ["空", "荧", "旁白", "派蒙"]
 
 
 @dataclass

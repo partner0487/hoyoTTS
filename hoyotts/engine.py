@@ -250,7 +250,8 @@ class Engine:
         self.state = EngineState()
         self._loud: dict[str, float] = {}  # 角色 → 平均音量（dB），統一音量用
         self._last_end = 0.0  # 上一段念完的時間（選項前停頓用）
-        self.library = VoiceLibrary(cfg["models_dir"], cfg["game"], cfg["lang"], cfg.get("aliases"))
+        self.library = VoiceLibrary(cfg["models_dir"], cfg["game"], cfg["lang"], cfg.get("aliases"),
+                                    cfg.get("traveler", "空"))
         self.server = TTSServer(cfg["server"]["host"], cfg["server"]["port"], log=log)
         self.client = TTSClient(self.server.base)
         # 第二個伺服器只念選項：一直載著選項的聲音，選項可以跟台詞同時合成，也不用每次在角色和選項聲音之間切換權重
@@ -395,7 +396,8 @@ class Engine:
         self._enqueue(Utterance("test", voice_name, text, v, self._gen))
 
     def reload_voices(self, quiet: bool = False) -> None:
-        self.library = VoiceLibrary(self.cfg["models_dir"], self.cfg["game"], self.cfg["lang"], self.cfg.get("aliases"))
+        self.library = VoiceLibrary(self.cfg["models_dir"], self.cfg["game"], self.cfg["lang"], self.cfg.get("aliases"),
+                                    self.cfg.get("traveler", "空"))
         # 剛下載好的角色：不再算「沒對應到」
         for k in [k for k in self.unmatched if self.library.match(t2s(k))]:
             self.unmatched.pop(k, None)
@@ -438,7 +440,7 @@ class Engine:
                         return
                     self._remote = {V.normalize(m.name): m for m in remote}
             key = V.normalize(t2s(name))
-            m = self._remote.get(key) or self._remote.get(V.normalize(V.BUILTIN_ALIASES.get(key, "")))
+            m = self._remote.get(key) or self._remote.get(V.normalize(self.library.builtin_aliases().get(key, "")))
             if m is None:
                 return
             self.downloadable[name] = m
