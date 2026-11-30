@@ -174,6 +174,12 @@ class EngineState:
     black: bool = False  # 黑幕旁白
     speaking: str = ""
     synthesizing: bool = False
+    # 合成統計（這次開啟以來）：句數、總合成秒數、總開口秒數（第一段念出來要等多久）、上一句
+    synth_count: int = 0
+    synth_total: float = 0.0
+    first_total: float = 0.0
+    last_synth: float = 0.0
+    last_first: float = 0.0
 
     @property
     def phase(self) -> str:
@@ -639,8 +645,14 @@ class Engine:
             self._set_synth(main, False)
             if stream is not None:
                 stream.finish()
+        total = time.time() - t
         first = f"（{t_first:.1f} 秒開始念）" if len(parts) > 1 else ""
-        self.log(f"  ▶ {u.voice.name} 合成 {time.time() - t:.1f} 秒{first}，長度 {length:.1f} 秒")
+        self.log(f"  ▶ {u.voice.name} 合成 {total:.1f} 秒{first}，長度 {length:.1f} 秒")
+        s = self.state
+        s.last_synth, s.last_first = total, (t_first if len(parts) > 1 else total)
+        s.synth_total += s.last_synth
+        s.first_total += s.last_first
+        s.synth_count += 1
 
     def _queue_play(self, u: Utterance, stream: AudioStream) -> bool:
         """排進播放佇列。選項先合成好了要等台詞排進去再排，才會先念台詞。"""
