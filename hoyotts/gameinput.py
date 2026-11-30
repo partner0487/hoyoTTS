@@ -100,7 +100,7 @@ def is_foreground(hwnd: int | None) -> bool:
 
 
 # ---- 直接送到遊戲視窗（PostMessage）：不動到滑鼠游標和其他程式，遊戲不在前景也送得到 ----
-WM_ACTIVATE, WA_ACTIVE = 0x0006, 1
+WM_ACTIVATE, WA_INACTIVE, WA_ACTIVE = 0x0006, 0, 1
 WM_KEYDOWN, WM_KEYUP = 0x0100, 0x0101
 WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON = 0x0200, 0x0201, 0x0202, 0x0001
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
@@ -122,6 +122,7 @@ def post_key(hwnd: int, name: str) -> None:
     _post(hwnd, WM_KEYDOWN, vk, 1 | (scan << 16))
     time.sleep(0.05)
     _post(hwnd, WM_KEYUP, vk, 1 | (scan << 16) | (1 << 30) | (1 << 31))
+    _deactivate_later(hwnd)
 
 
 def post_click(hwnd: int, x: int, y: int, base=(1920, 1080)) -> None:
@@ -134,6 +135,19 @@ def post_click(hwnd: int, x: int, y: int, base=(1920, 1080)) -> None:
     _post(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, pos)
     time.sleep(0.05)
     _post(hwnd, WM_LBUTTONUP, 0, pos)
+    _deactivate_later(hwnd)
+
+
+def _deactivate_later(hwnd: int, delay: float = 0.3) -> None:
+    """送輸入前把原神「啟用」了；如果它其實不在前景，過一下再告訴它沒在前景。
+    不然原神一直以為自己是前景視窗，對話結束回到大地圖時會把滑鼠鎖在畫面中間（玩家明明在用別的視窗）。
+    等一下再送：讓遊戲先處理完剛才的按鍵。"""
+    time.sleep(delay)
+    if not is_foreground(hwnd):
+        try:
+            _post(hwnd, WM_ACTIVATE, WA_INACTIVE, 0)
+        except PermissionError:
+            pass
 
 
 def press_key(name: str) -> None:

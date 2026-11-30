@@ -184,6 +184,7 @@ class App:
         self._build_tabs()
 
         self._bind_hotkeys()
+        self.tray = self._start_tray(ico)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.after(200, self._tick)
         self.log(f"模型資料夾：{self.cfg['models_dir']}（已下載 {len(self.engine.library.names())} 個角色）")
@@ -725,6 +726,53 @@ class App:
                 f"角色：{st.name or '—'}\n台詞：{st.text or '—'}\n選項：{' ／ '.join(st.options) or '—'}")
         ttk.Label(w, text=info, padding=10, wraplength=px(940), justify="left").pack(anchor="w")
 
+    # ---------- 系統匣 ----------
+    TRAY_SHOW, TRAY_MINI, TRAY_PAUSE, TRAY_EXIT = 1, 2, 3, 9
+
+    def _start_tray(self, ico: str):
+        """右下角常駐圖示：視窗被遊戲蓋住、或用迷你視窗時，隨時可以叫出主視窗。"""
+        if not os.path.exists(ico):
+            return None
+        try:
+            from .tray import TrayIcon
+
+            try:
+                size = round(16 * _taskbar_dpi(("Shell_TrayWnd",)) / 96)
+            except Exception:
+                size = 16
+            ui = lambda fn: self.root.after(0, fn)  # noqa: E731  回到 UI 執行緒
+            tray = TrayIcon(
+                "hoyoTTS", ico, on_click=lambda: ui(self.show_main),
+                menu=[(self.TRAY_SHOW, "顯示主視窗"), (self.TRAY_MINI, "迷你視窗"),
+                      (self.TRAY_PAUSE, lambda: "繼續朗讀" if self.engine.state.paused else "暫停朗讀"),
+                      None, (self.TRAY_EXIT, "結束 hoyoTTS")],
+                on_menu=lambda i: ui(lambda: self._tray_command(i)), default_id=self.TRAY_SHOW, icon_size=size)
+            return tray if tray.start() else None
+        except Exception as e:
+            self.log(f"系統匣圖示建立失敗：{e}")
+            return None
+
+    def _tray_command(self, cmd: int):
+        if cmd == self.TRAY_SHOW:
+            self.show_main()
+        elif cmd == self.TRAY_MINI:
+            if self.mini:
+                self.mini.raise_()
+            else:
+                self.open_mini()
+        elif cmd == self.TRAY_PAUSE:
+            self.toggle_pause()
+        elif cmd == self.TRAY_EXIT:
+            self.on_close()
+
+    def show_main(self):
+        self.close_mini(show_main=True)
+        self.root.deiconify()
+        self.root.lift()
+        self.root.attributes("-topmost", True)  # 被全螢幕遊戲蓋住時也要跳到最上面，跳上來後取消
+        self.root.after(200, lambda: self.root.attributes("-topmost", False))
+        self.root.focus_force()
+
     def open_mini(self):
         """主視窗整個藏起來（工作列、Alt+Tab 都看不到），改用一個小小的、永遠在最上層的視窗。
         要回主視窗按迷你視窗的 ⤢。"""
@@ -749,6 +797,8 @@ class App:
             save_config(self.cfg)
 
     def on_close(self):
+        if self.tray:
+            self.tray.stop()
         self.dl_stop.set()
         self.hotkeys.stop()
         self.root.withdraw()
@@ -998,6 +1048,12 @@ class MiniWindow:
         if self.l_text.cget("text") != text:
             self.l_text.config(text=text)
 
+    def raise_(self) -> None:
+        """重新放到最上層（被全螢幕遊戲蓋住時）。"""
+        self.win.attributes("-topmost", False)
+        self.win.attributes("-topmost", True)
+        self.win.lift()
+
     def destroy(self) -> None:
         if self._tip_job:  # 剛調完透明度還沒存
             self.win.after_cancel(self._tip_job)
@@ -1064,9 +1120,10 @@ def run() -> None:
     root.mainloop()
 
 
-def _taskbar_dpi() -> int:
+def _taskbar_dpi(classes=("Shell_TrayWnd", "Shell_SecondaryTrayWnd")) -> int:
     """所有工作列（每個螢幕各一條）裡最高的 DPI。一個視窗只能給一張大圖示，
-    給最大的那個尺寸：最高 DPI 的工作列剛好不用縮放，其他的是縮小（縮小比放大清楚很多）。"""
+    給最大的那個尺寸：最高 DPI 的工作列剛好不用縮放，其他的是縮小（縮小比放大清楚很多）。
+    classes=("Shell_TrayWnd",)：只看主工作列（系統匣只在主工作列）。"""
     import ctypes
 
     u32 = ctypes.windll.user32
@@ -1078,7 +1135,7 @@ def _taskbar_dpi() -> int:
     old = u32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
     try:
         dpis = []
-        for cls in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+        for cls in classes:
             h = None
             while True:
                 h = u32.FindWindowExW(None, h, cls, None)
