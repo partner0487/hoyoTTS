@@ -261,12 +261,30 @@ class App:
 
     def _tab_log(self, nb):
         f = self._tab(nb, "紀錄", 8)
-        self.t_log = ScrolledText(f, height=12, font=FONT, state="disabled", wrap="word", padx=8, pady=6)
+        bar = ttk.Frame(f, style="Card.TFrame")
+        bar.pack(fill="x", pady=(0, 6))
+        self.l_stats = ttk.Label(bar, text="", style="Muted.TLabel")
+        self.l_stats.pack(side="left")
+        ttk.Button(bar, text="清除紀錄", command=self._clear_log).pack(side="right")
+        self._stats_key = None
+        self.t_log = ScrolledText(f, height=12, font=FONT, state="disabled", wrap="word", padx=10, pady=6)
         _style_tk(self.t_log)
-        self.t_log.tag_configure("time", foreground="#8a97ad")
-        self.t_log.tag_configure("synth", foreground="#7d8aa3")
-        self.t_log.tag_configure("opt", foreground=PINK_DARK)
+        small = (UI_FONT, 9)
+        tc = self.t_log.tag_configure
+        tc("time", foreground="#9aa6bb", font=small)
+        tc("line", spacing1=7, lmargin2=62)          # 每句台詞前空一點，一句一段；換行對齊台詞開頭
+        tc("name", foreground=BLUE_DARK, font=FONT_BOLD)
+        tc("voice", foreground="#8a97ad", font=small)
+        tc("synth", foreground="#8a97ad", font=small, lmargin1=62, lmargin2=62)
+        tc("opt", foreground=PINK_DARK, spacing1=7, lmargin2=62)
+        tc("auto", foreground="#7d8aa3")
+        tc("warn", foreground="#c0392b", lmargin2=62)
         self.t_log.pack(fill="both", expand=True)
+
+    def _clear_log(self):
+        self.t_log.config(state="normal")
+        self.t_log.delete("1.0", "end")
+        self.t_log.config(state="disabled")
 
     def _voice_combo(self, parent, value):
         cb = ttk.Combobox(parent, values=self.engine.library.names(), width=18)
@@ -717,8 +735,25 @@ class App:
         self.t_log.config(state="normal")
         for line in lines:
             ts, _, msg = line.partition("  ")
-            tag = "synth" if msg.startswith("  ▶") else ("opt" if msg.startswith("選項：") else "")
-            self.t_log.insert("end", ts + "  ", "time")
+            if msg.startswith("  ▶"):  # 合成時間：接在台詞下面，不用時間
+                self.t_log.insert("end", msg.strip() + "\n", "synth")
+                continue
+            m = _LOG_LINE.match(msg)
+            if m:  # 台詞：「角色：台詞  [聲音]」
+                self.t_log.insert("end", ts + "  ", ("time", "line"))
+                self.t_log.insert("end", m["who"] + "：", ("name", "line"))
+                self.t_log.insert("end", m["text"], "line")
+                self.t_log.insert("end", f"  {m['voice']}\n", ("voice", "line"))
+                continue
+            if msg.startswith("選項："):
+                tag = "opt"
+            elif msg.startswith("自動過劇情："):
+                tag = "auto"
+            elif any(k in msg for k in _WARN_WORDS):
+                tag = "warn"
+            else:
+                tag = ""
+            self.t_log.insert("end", ts + "  ", ("time", "line") if tag == "opt" else "time")
             self.t_log.insert("end", msg + "\n", tag)
         n = int(self.t_log.index("end-1c").split(".")[0])
         if n > 2000:
@@ -771,6 +806,13 @@ class App:
         self.v_speaking.config(text=("🔊 正在念　" + s.speaking[:80]) if s.speaking else "")
         if self.mini:
             self.mini.update(s)
+        key = (s.synth_count, round(s.last_synth, 1))
+        if key != self._stats_key:
+            self._stats_key = key
+            n = s.synth_count
+            self.l_stats.config(text=(
+                f"已念 {n} 句　平均合成 {s.synth_total / n:.1f} 秒　平均開口 {s.first_total / n:.1f} 秒　"
+                f"上一句 {s.last_synth:.1f} 秒（{s.last_first:.1f} 秒開口）") if n else "還沒有念過的句子")
 
         if self.dl_progress:
             got = sum(a for a, _ in self.dl_progress.values())
@@ -797,6 +839,11 @@ class App:
             for u in unmatched:
                 self.lb_unmatched.insert("end", u)
         self.root.after(200, self._tick)
+
+
+# 紀錄裡的台詞：「角色：台詞  [聲音]」或「角色（接續）：…」
+_LOG_LINE = __import__("re").compile(r"^(?P<who>[^：\s][^：]{0,20})：(?P<text>.*)  (?P<voice>\[[^\[\]]+\])$")
+_WARN_WORDS = ("⚠", "失敗", "錯誤", "沒有可用", "斷線", "逾時", "沒有作用")
 
 
 class MiniWindow:
