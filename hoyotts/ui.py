@@ -39,6 +39,9 @@ PINK_DARK = "#c4507b"
 PINK_HOVER = "#f08bb0"
 PINK_SOFT = "#fbe1ea"
 
+# 按 X 時：顯示文字 → 設定值
+CLOSE_ACTIONS = {"每次詢問": "ask", "縮到系統匣": "tray", "結束程式": "exit"}
+
 # 介面大小：顯示文字 → 倍率
 UI_SCALES = {"90%": 0.9, "100%": 1.0, "115%": 1.15, "130%": 1.3, "150%": 1.5}
 _SCALE = 1.0  # 開啟時依設定決定（tk scaling 只能在建立元件前設）
@@ -189,6 +192,8 @@ class App:
 
         self._bind_hotkeys()
         self.tray = self._start_tray(ico)
+        self._dl_pending: list[str] = []  # 等著自動下載的角色（模型名）
+        self.engine.on_downloadable = lambda name, m: root.after(0, lambda: self._on_downloadable(name, m))
         root.protocol("WM_DELETE_WINDOW", self._on_x)
         # 介面和背景執行緒沒接住的錯誤也寫進紀錄（紀錄檔才查得到）
         root.report_callback_exception = lambda *exc: self.log(
@@ -344,18 +349,25 @@ class App:
         ttk.Checkbutton(g, text="念對話選項", variable=self.var_opts).grid(row=3, column=0, columnspan=2, sticky="w", pady=(10, 0))
         self.var_auto = tk.BooleanVar(value=self.cfg.get("auto_start", True))
         ttk.Checkbutton(g, text="開啟程式時自動開始", variable=self.var_auto).grid(row=4, column=0, columnspan=2, sticky="w", pady=(2, 0))
-        self.var_tray = tk.BooleanVar(value=self.cfg.get("close_to_tray", True))
-        ttk.Checkbutton(g, text="按 X 縮到系統匣（不結束程式）", variable=self.var_tray).grid(
-            row=7, column=0, columnspan=2, sticky="w", pady=(2, 0))
+        ttk.Label(g, text="按 X 時").grid(row=7, column=0, sticky="w", pady=(4, 0))
+        self.cb_close = ttk.Combobox(g, values=list(CLOSE_ACTIONS), state="readonly", width=12)
+        self.cb_close.set(next((k for k, v in CLOSE_ACTIONS.items() if v == self.cfg.get("close_action", "ask")),
+                               "每次詢問"))
+        self.cb_close.grid(row=7, column=1, sticky="w", padx=(10, 0), pady=(4, 0))
+        self.var_auto_dl = tk.BooleanVar(value=self.cfg.get("auto_download_missing", False))
+        ttk.Checkbutton(g, text="遇到沒有語音包的角色時自動下載", variable=self.var_auto_dl).grid(
+            row=9, column=0, columnspan=2, sticky="w", pady=(2, 0))
         self.var_mini_hide = tk.BooleanVar(value=self.cfg["mini"].get("auto_hide", True))
         ttk.Checkbutton(g, text="迷你視窗只在對話時出現", variable=self.var_mini_hide).grid(
             row=8, column=0, columnspan=2, sticky="w", pady=(2, 0))
-        ttk.Label(g, text="介面大小").grid(row=5, column=0, sticky="w", pady=(12, 0))
-        self.cb_scale = ttk.Combobox(g, values=list(UI_SCALES), state="readonly", width=8)
+        ttk.Label(g, text="介面大小").grid(row=5, column=0, sticky="w", pady=(8, 0))
+        sc = ttk.Frame(g, style="Card.TFrame")  # 說明放在選單右邊，少佔一列（不然「儲存設定」會被擠出視窗）
+        sc.grid(row=5, column=1, sticky="w", padx=(10, 0), pady=(8, 0))
+        self.cb_scale = ttk.Combobox(sc, values=list(UI_SCALES), state="readonly", width=8)
         cur = float(self.cfg.get("ui_scale", 1.0) or 1.0)
         self.cb_scale.set(min(UI_SCALES, key=lambda k: abs(UI_SCALES[k] - cur)))
-        self.cb_scale.grid(row=5, column=1, sticky="w", padx=(10, 0), pady=(12, 0))
-        ttk.Label(g, text="（重新開啟後生效）", style="Muted.TLabel").grid(row=6, column=1, sticky="w", padx=(10, 0))
+        self.cb_scale.pack(side="left")
+        ttk.Label(sc, text="重開後生效", style="Muted.TLabel").pack(side="left", padx=(6, 0))
 
         p = ttk.Labelframe(f, text="播放", padding=12)
         p.grid(row=0, column=1, sticky="nsew")
@@ -432,6 +444,7 @@ class App:
         _style_tk(self.lb_unmatched)
         self.lb_unmatched.pack(fill="both", expand=True)
         self.lb_unmatched.bind("<Double-1>", self._pick_unmatched)
+        ttk.Button(left, text="下載選取的語音包", command=self._download_selected_unmatched).pack(fill="x", pady=(6, 0))
 
         mid = ttk.Frame(f, padding=(14, 0), style="Card.TFrame")
         mid.grid(row=1, column=1, sticky="n")
@@ -588,7 +601,8 @@ class App:
             self.cfg["voices"][key] = name
         self.cfg["read_options"] = self.var_opts.get()
         self.cfg["auto_start"] = self.var_auto.get()
-        self.cfg["close_to_tray"] = self.var_tray.get()
+        self.cfg["close_action"] = CLOSE_ACTIONS.get(self.cb_close.get(), "ask")
+        self.cfg["auto_download_missing"] = self.var_auto_dl.get()
         self.cfg["mini"]["auto_hide"] = self.var_mini_hide.get()
         new_scale = UI_SCALES.get(self.cb_scale.get(), 1.0)
         scale_changed = abs(new_scale - float(self.cfg.get("ui_scale", 1.0) or 1.0)) > 1e-6
@@ -756,6 +770,45 @@ class App:
                 f"角色：{st.name or '—'}\n台詞：{st.text or '—'}\n選項：{' ／ '.join(st.options) or '—'}")
         ttk.Label(w, text=info, padding=10, wraplength=px(940), justify="left").pack(anchor="w")
 
+    # ---------- 沒有語音包的角色 ----------
+    def _on_downloadable(self, name: str, m):
+        size = f"約 {m.size / 1e6:.0f}MB"
+        if self.cfg.get("auto_download_missing", False):
+            self.log(f"「{name}」有語音包可以下載（{size}），自動下載中…")
+            self._queue_download(m.name)
+        else:
+            self.log(f"「{name}」有語音包可以下載（{size}）：到「角色對應」選取後按「下載選取的語音包」，"
+                     f"或在「設定」開啟自動下載")
+
+    def _queue_download(self, model_name: str):
+        """一次只跑一個下載；正在下載就排隊，下載完再接著下載。"""
+        if model_name not in self._dl_pending:
+            self._dl_pending.append(model_name)
+        self._next_download()
+
+    def _next_download(self):
+        if not self._dl_pending:
+            return
+        if self.dl_thread and self.dl_thread.is_alive():
+            self.root.after(2000, self._next_download)
+            return
+        names, self._dl_pending = self._dl_pending, []
+        self.download_all(names)
+
+    def _download_selected_unmatched(self):
+        sel = self.lb_unmatched.curselection()
+        if not sel:
+            messagebox.showinfo("hoyoTTS", "先在左邊的清單選一個角色", parent=self.root)
+            return
+        name = self.lb_unmatched.get(sel[0]).split("（")[0]
+        m = self.engine.downloadable.get(name)
+        if m is None:
+            messagebox.showinfo("hoyoTTS", f"下載清單上沒有「{name}」的語音包。\n可以在中間把它對應到現有的模型。",
+                                parent=self.root)
+            return
+        self.log(f"下載「{name}」的語音包…")
+        self._queue_download(m.name)
+
     # ---------- 開啟時的檢查 ----------
     def _startup_checks(self):
         """顯示卡、驅動、底模有問題就提示；一個角色模型都沒有就問要不要下載基本的幾個。
@@ -830,14 +883,62 @@ class App:
             self.on_close()
 
     def _on_x(self):
-        """按視窗的 X：預設縮到系統匣（設定可以改成直接結束）。"""
-        if self.cfg.get("close_to_tray", True) and self.tray:
+        """按視窗的 X：依設定詢問、縮到系統匣或結束。"""
+        action = self.cfg.get("close_action", "ask")
+        if not self.tray:  # 系統匣圖示沒建起來：縮下去就叫不回來了，只能結束
+            action = "exit"
+        elif action not in ("tray", "exit"):
+            action = self._ask_close()
+        if action == "tray":
             self.root.withdraw()
             if not self._tray_hint:
                 self._tray_hint = True
                 self.log("已縮到右下角系統匣；要結束請在系統匣圖示按右鍵 →「結束 hoyoTTS」")
-        else:
+        elif action == "exit":
             self.on_close()
+
+    def _ask_close(self) -> str | None:
+        """問要縮到系統匣還是結束；可以記住選擇。回傳 "tray"、"exit" 或 None（取消）。"""
+        d = tk.Toplevel(self.root)
+        d.title("hoyoTTS")
+        d.configure(bg=CARD)
+        d.resizable(False, False)
+        d.transient(self.root)
+        result = {"v": None}
+        body = ttk.Frame(d, style="Card.TFrame", padding=(px(20), px(16)))
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="要縮到右下角的系統匣，還是結束 hoyoTTS？", font=FONT_BOLD).pack(anchor="w")
+        ttk.Label(body, text="縮到系統匣時會繼續念台詞，點右下角的圖示可以叫回視窗。",
+                  style="Muted.TLabel").pack(anchor="w", pady=(4, 10))
+        remember = tk.BooleanVar(value=False)
+        ttk.Checkbutton(body, text="記住我的選擇（之後可以在「設定」改）", variable=remember).pack(anchor="w")
+        row = ttk.Frame(body, style="Card.TFrame")
+        row.pack(fill="x", pady=(14, 0))
+
+        def pick(v):
+            result["v"] = v
+            if v and remember.get():
+                self.cfg["close_action"] = v
+                save_config(self.cfg)
+                if hasattr(self, "cb_close"):
+                    self.cb_close.set(next(k for k, x in CLOSE_ACTIONS.items() if x == v))
+            d.destroy()
+
+        ttk.Button(row, text="取消", command=lambda: pick(None)).pack(side="right")
+        ttk.Button(row, text="結束程式", command=lambda: pick("exit")).pack(side="right", padx=(0, 6))
+        b = ttk.Button(row, text="縮到系統匣", style="Accent.TButton", command=lambda: pick("tray"))
+        b.pack(side="right", padx=(0, 6))
+        d.protocol("WM_DELETE_WINDOW", lambda: pick(None))
+        d.bind("<Escape>", lambda e: pick(None))
+        d.bind("<Return>", lambda e: pick("tray"))
+        d.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - d.winfo_width()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - d.winfo_height()) // 3
+        d.geometry(f"+{max(0, x)}+{max(0, y)}")
+        b.focus_set()
+        d.grab_set()
+        self.root.wait_window(d)
+        return result["v"]
 
     def show_main(self):
         self.close_mini(show_main=True)
@@ -989,7 +1090,9 @@ class App:
             if on_disk != getattr(self, "_last_on_disk", on_disk):
                 self._reload_voices(quiet=True)
             self._last_on_disk = on_disk
-        unmatched = [f"{k}（{c} 次）" for k, c in sorted(self.engine.unmatched.items(), key=lambda x: -x[1])]
+        dl = self.engine.downloadable
+        unmatched = [f"{k}（{c} 次{'，可下載' if k in dl else ''}）"
+                     for k, c in sorted(self.engine.unmatched.items(), key=lambda x: -x[1])]
         if list(self.lb_unmatched.get(0, "end")) != unmatched:
             self.lb_unmatched.delete(0, "end")
             for u in unmatched:

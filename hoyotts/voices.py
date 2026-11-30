@@ -236,6 +236,7 @@ class VoiceLibrary:
 
     def reload(self) -> None:
         self.voices.clear()
+        self._norm: dict[str, str] = {}  # 資料夾還不存在（剛裝好、還沒下載）時 match 也要能用
         if not os.path.isdir(self.dir):
             return
         for d in sorted(os.listdir(self.dir)):
