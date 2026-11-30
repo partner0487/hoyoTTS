@@ -46,6 +46,8 @@ DEFAULTS: dict = {
     # 都要以系統管理員身分執行（原神是系統管理員身分）。
     "auto_play": {"enabled": False, "delay": 0.6, "method": "window", "line_action": "space",
                   "click": [960, 950], "option_key": "F"},
+    # 介面大小（1.0＝100%）：字和視窗一起放大縮小，重開程式後生效
+    "ui_scale": 1.0,
     # 迷你視窗（開啟時放在遊戲螢幕右上角）：open＝下次開啟時直接用迷你視窗；
     # alpha＝不透明度（0.3～1，在迷你視窗上滾滑鼠滾輪調整）
     "mini": {"open": False, "alpha": 0.8},
