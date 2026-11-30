@@ -46,6 +46,9 @@ DEFAULTS: dict = {
     # 都要以系統管理員身分執行（原神是系統管理員身分）。
     "auto_play": {"enabled": False, "delay": 0.6, "method": "window", "line_action": "space",
                   "click": [960, 950], "option_key": "F"},
+    # 迷你視窗：open＝下次開啟時直接用迷你視窗；x, y＝上次拖到的位置（None＝主視窗右上角）；
+    # alpha＝不透明度（0.3～1，在迷你視窗上滾滑鼠滾輪調整）
+    "mini": {"open": False, "x": None, "y": None, "alpha": 0.8},
     "hotkeys": {"stop": "Ctrl+F7", "pause": "Ctrl+F8", "replay": "Ctrl+F9"},  # 單獨 F7–F9 常被其他程式占用，F1–F5 是遊戲的
     "regions": {
         "name": [560, 845, 1360, 895],

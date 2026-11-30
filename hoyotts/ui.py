@@ -138,6 +138,7 @@ class App:
         self.dl_total = self.dl_done = 0
         self.remote_count = 0
         self._preview_win: tk.Toplevel | None = None
+        self.mini: MiniWindow | None = None
         self._phase: str | None = None
 
         root.title("hoyoTTS")
@@ -168,6 +169,10 @@ class App:
             self.log("⚠ 不是以系統管理員身分執行：遊戲裡的快捷鍵和自動過劇情的點擊會被原神擋掉")
         if self.cfg.get("auto_start", True):
             root.after(300, self.toggle_run)
+        if self.cfg["mini"].get("open"):
+            root.after(400, self.open_mini)
+        # 從工作列把主視窗叫回來時收起迷你視窗
+        root.bind("<Map>", lambda e: self.close_mini() if e.widget is root and self.mini else None)
 
     # ---------- 版面 ----------
     def _light(self, parent, text):
@@ -209,7 +214,8 @@ class App:
         self.b_pause.pack(side="left", padx=(12, 0))
         ttk.Button(bar, text=f"⏹ 停止這句  {hk['stop']}", command=self.engine.interrupt).pack(side="left", padx=(6, 0))
         ttk.Button(bar, text=f"↻ 重念  {hk['replay']}", command=self.engine.replay).pack(side="left", padx=(6, 0))
-        ttk.Button(bar, text="擷取預覽", command=self.show_preview).pack(side="right")
+        ttk.Button(bar, text="▣ 迷你視窗", command=self.open_mini).pack(side="right")
+        ttk.Button(bar, text="擷取預覽", command=self.show_preview).pack(side="right", padx=(0, 6))
         self.var_auto_play = tk.BooleanVar(value=self.cfg["auto_play"].get("enabled", False))
         ttk.Checkbutton(bar, text="自動過劇情", style="Bar.TCheckbutton", variable=self.var_auto_play,
                         command=self._toggle_auto_play).pack(side="right", padx=(0, 14))
@@ -666,6 +672,30 @@ class App:
                 f"角色：{st.name or '—'}\n台詞：{st.text or '—'}\n選項：{' ／ '.join(st.options) or '—'}")
         ttk.Label(w, text=info, padding=10, wraplength=940, justify="left").pack(anchor="w")
 
+    def open_mini(self):
+        """主視窗縮到工作列，改用一個小小的、永遠在最上層的視窗。"""
+        if self.mini:
+            return
+        self.root.update_idletasks()
+        anchor = (self.root.winfo_rootx() + self.root.winfo_width(), self.root.winfo_rooty())
+        self.mini = MiniWindow(self, anchor)
+        self._set_mini_open(True)
+        self.root.iconify()
+
+    def close_mini(self, show_main: bool = False):
+        if self.mini:
+            self.mini.destroy()
+            self.mini = None
+            self._set_mini_open(False)
+        if show_main:
+            self.root.deiconify()
+            self.root.lift()
+
+    def _set_mini_open(self, on: bool):
+        if self.cfg["mini"].get("open") != on:
+            self.cfg["mini"]["open"] = on
+            save_config(self.cfg)
+
     def on_close(self):
         self.dl_stop.set()
         self.hotkeys.stop()
@@ -737,6 +767,8 @@ class App:
             self.v_name.config(text="—")
             self.v_voice.config(text="按「開始」監聽遊戲畫面")
         self.v_speaking.config(text=("🔊 正在念　" + s.speaking[:80]) if s.speaking else "")
+        if self.mini:
+            self.mini.update(s)
 
         if self.dl_progress:
             got = sum(a for a, _ in self.dl_progress.values())
@@ -763,6 +795,174 @@ class App:
             for u in unmatched:
                 self.lb_unmatched.insert("end", u)
         self.root.after(200, self._tick)
+
+
+class MiniWindow:
+    """迷你浮動視窗：狀態、角色名、正在念的台詞，加上暫停／停止／重念。
+
+    沒有標題列、永遠在最上層、半透明（滑鼠滾輪調整），按住任何地方都能拖。
+    點它不會搶走焦點（WS_EX_NOACTIVATE），全螢幕的原神不會因為點了按鈕被縮小。
+    """
+
+    WIDTH = 400
+
+    def __init__(self, app: "App", anchor: tuple[int, int]):
+        self.app = app
+        self._phase = None
+        w = self.win = tk.Toplevel(app.root)
+        w.withdraw()
+        w.overrideredirect(True)
+        w.attributes("-topmost", True)
+        w.attributes("-alpha", self._alpha())
+        w.configure(bg=BORDER)
+
+        tk.Frame(w, bg=PINK, width=4).pack(side="left", fill="y", pady=1, padx=(1, 0))
+        body = tk.Frame(w, bg=CARD, padx=10, pady=8)
+        body.pack(side="left", fill="both", expand=True, padx=(0, 1), pady=1)
+        top = tk.Frame(body, bg=CARD)
+        top.pack(fill="x")
+        self.l_phase = tk.Label(top, text="", font=(UI_FONT, 9, "bold"), padx=8, pady=1, bd=0)
+        self.l_phase.pack(side="left")
+        self.l_name = tk.Label(top, text="", font=FONT_BOLD, bg=CARD, fg=BLUE_DARK)
+        self.l_name.pack(side="left", padx=(8, 0))
+        hk = app.cfg["hotkeys"]
+        self._button(top, "⤢", lambda: app.close_mini(show_main=True), "回到主視窗")
+        self._button(top, "↻", app.engine.replay, f"重念（{hk['replay']}）")
+        self._button(top, "⏹", app.engine.interrupt, f"停止這句（{hk['stop']}）")
+        self.b_pause = self._button(top, "⏸", app.toggle_pause, f"暫停／繼續朗讀（{hk['pause']}）")
+        self.l_text = tk.Label(body, text="", font=FONT, bg=CARD, fg=FG, justify="left", anchor="w",
+                               wraplength=self.WIDTH - 40)
+        self.l_text.pack(fill="x", pady=(6, 0))
+        tk.Frame(body, bg=CARD, width=self.WIDTH - 26, height=0).pack()  # 撐住固定寬度
+        self.l_tip = tk.Label(body, text="", font=(UI_FONT, 9), bg=CARD, fg=MUTED, anchor="w")
+
+        for wid in (w, body, top, self.l_phase, self.l_name, self.l_text):
+            wid.bind("<ButtonPress-1>", self._drag_start)
+            wid.bind("<B1-Motion>", self._drag)
+            wid.bind("<ButtonRelease-1>", self._drag_end)
+        w.bind("<MouseWheel>", self._wheel)  # 綁在視窗上，滑鼠在任何子元件上都有效
+        self._tip_job = None
+
+        w.update_idletasks()
+        _no_activate(w)
+        mc = app.cfg["mini"]
+        x, y = mc.get("x"), mc.get("y")
+        if x is None or y is None or not _on_screen(x, y):
+            x, y = anchor[0] - self.WIDTH - 12, anchor[1] + 12
+        w.geometry(f"+{x}+{y}")
+        self.update(app.engine.state)
+        w.deiconify()
+
+    def _button(self, parent, text, command, tip):
+        b = tk.Label(parent, text=text, font=(UI_FONT, 11), width=2, bg=BLUE_SOFT, fg=BLUE_DARK, cursor="hand2")
+        b.pack(side="right", padx=(4, 0))
+
+        def enter(_):
+            b.config(bg=BLUE_SOFT_HOVER)
+            self.l_tip.config(text=tip)
+            self.l_tip.pack(fill="x", pady=(4, 0))
+
+        def leave(_):
+            b.config(bg=BLUE_SOFT)
+            self.l_tip.pack_forget()
+
+        b.bind("<Enter>", enter)
+        b.bind("<Leave>", leave)
+        b.bind("<ButtonRelease-1>", lambda e: command())
+        return b
+
+    def _alpha(self) -> float:
+        try:
+            return min(1.0, max(0.3, float(self.app.cfg["mini"].get("alpha", 0.8))))
+        except (TypeError, ValueError):
+            return 0.8
+
+    def _wheel(self, e):
+        a = round(min(1.0, max(0.3, self._alpha() + (0.05 if e.delta > 0 else -0.05))), 2)
+        self.app.cfg["mini"]["alpha"] = a
+        self.win.attributes("-alpha", a)
+        self.l_tip.config(text=f"不透明度 {a:.0%}（滑鼠滾輪調整）")
+        self.l_tip.pack(fill="x", pady=(4, 0))
+        if self._tip_job:
+            self.win.after_cancel(self._tip_job)
+        self._tip_job = self.win.after(1200, self._wheel_done)
+
+    def _wheel_done(self):
+        self._tip_job = None
+        self.l_tip.pack_forget()
+        save_config(self.app.cfg)  # 停下來才存，不要每格都寫檔
+
+    def _drag_start(self, e):
+        self._off = (e.x_root - self.win.winfo_x(), e.y_root - self.win.winfo_y())
+
+    def _drag(self, e):
+        self.win.geometry(f"+{e.x_root - self._off[0]}+{e.y_root - self._off[1]}")
+
+    def _drag_end(self, _):
+        mc = self.app.cfg["mini"]
+        pos = (self.win.winfo_x(), self.win.winfo_y())
+        if (mc.get("x"), mc.get("y")) != pos:
+            mc["x"], mc["y"] = pos
+            save_config(self.app.cfg)
+
+    def update(self, s) -> None:
+        if s.phase != self._phase:
+            self._phase = s.phase
+            bg, fg, _ = PHASES[s.phase]
+            self.l_phase.config(text=f"● {s.phase}", bg=bg, fg=fg)
+        self.b_pause.config(text="▶" if s.paused else "⏸")
+        if not s.running:
+            name, text = "hoyoTTS", "按 ⤢ 回到主視窗，再按「開始」"
+        else:
+            name = (s.name or "旁白") if s.in_dialogue else ""
+            if s.speaking:
+                # speaking 是「聲音：台詞」；聲音跟角色名一樣時不重複顯示。
+                # 🔊 後面不留空白：Tk 只在空白處換行，留了長句會在喇叭後面先斷行
+                voice, _, said = s.speaking.partition("：")
+                text = "🔊" + (said if said and voice == name else s.speaking)
+            else:
+                text = s.text if s.in_dialogue else "等待下一段劇情對話"
+        if len(text) > 70:
+            text = text[:69] + "…"
+        if self.l_name.cget("text") != name:
+            self.l_name.config(text=name)
+        if self.l_text.cget("text") != text:
+            self.l_text.config(text=text)
+
+    def destroy(self) -> None:
+        if self._tip_job:  # 剛調完透明度還沒存
+            self.win.after_cancel(self._tip_job)
+            self._tip_job = None
+            save_config(self.app.cfg)
+        self.win.destroy()
+
+
+def _no_activate(win: tk.Toplevel) -> None:
+    """點視窗不會變成前景視窗（也不會出現在工作列／Alt+Tab）。"""
+    try:
+        import ctypes
+
+        u = ctypes.windll.user32
+        hwnd = int(win.wm_frame(), 16)
+        GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW = -20, 0x08000000, 0x00000080
+        u.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+        u.GetWindowLongPtrW.argtypes = (ctypes.c_void_p, ctypes.c_int)
+        u.SetWindowLongPtrW.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t)
+        ex = u.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+        u.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
+    except Exception:
+        pass
+
+
+def _on_screen(x: int, y: int) -> bool:
+    """這個點在任何一個螢幕上（拔掉第二個螢幕後，存的位置可能跑到看不到的地方）。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        return bool(ctypes.windll.user32.MonitorFromPoint(wintypes.POINT(x + 20, y + 10), 0))
+    except Exception:
+        return True
 
 
 def run() -> None:
