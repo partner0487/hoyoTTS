@@ -297,14 +297,25 @@ class Engine:
         # 已經有台詞在排隊就不用了，直接合成那句（同時暖機會互搶 GPU，反而更慢）。
         # 伺服器本來就在跑（不是這次開的）已經暖過了；再暖機只會多載一次後備聲音（模型在 HDD 上要十幾秒），
         # 第一句台詞還得排在它後面。
-        v = self.library.get(self.cfg["voices"]["fallback"])
-        if v and self._q.empty() and self.server.proc is not None:
+        # 暖機順便把最常出現的聲音（旁白、派蒙、後備）先載進伺服器的快取，劇情裡換到它們時就不用再等載入。
+        if self.server.proc is None:
+            return
+        names = []
+        for n in (self.cfg["voices"]["narrator"], "派蒙", self.cfg["voices"]["fallback"]):
+            if n not in names and self.library.get(n):
+                names.append(n)
+        t, done = time.time(), []
+        for n in names:
+            if not self._q.empty() or self._stop.is_set():  # 有台詞要念了，先念台詞
+                break
             try:
-                t = time.time()
-                self.client.synth("你好。", v)
-                self.log(f"TTS 暖機完成（{time.time() - t:.1f} 秒）")
+                self.client.synth("你好，旅行者。", self.library.get(n), batch_size=self.cfg.get("batch_size", 4))
             except Exception as e:
                 self.log(f"TTS 暖機失敗：{e}")
+                return
+            done.append(n)
+        if done:
+            self.log(f"TTS 暖機完成，已預先載入：{'、'.join(done)}（{time.time() - t:.1f} 秒）")
 
     def _opt_server_thread(self) -> None:
         """主伺服器好了以後再開選項專用的伺服器（同時啟動會互搶 GPU 和記憶體），先載好選項的聲音。
@@ -472,7 +483,8 @@ class Engine:
             try:
                 t = time.time()
                 self._set_synth(main, True)
-                data, sr = client.synth(t2s(u.text), u.voice, self.cfg["speed"], self.cfg["sample_steps"])
+                data, sr = client.synth(t2s(u.text), u.voice, self.cfg["speed"], self.cfg["sample_steps"],
+                                        self.cfg.get("batch_size", 4))
             except Exception as e:
                 if not main and not self.opt_server.alive():
                     # 選項伺服器掛了（或被別的程式關掉）：之後的選項都改用主伺服器，這組也丟回主佇列
