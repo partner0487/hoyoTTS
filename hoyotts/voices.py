@@ -228,9 +228,10 @@ class VoiceLibrary:
     """本機已下載的角色，提供用 OCR 角色名找聲音。"""
 
     def __init__(self, models_dir: str, game: str = DEFAULT_GAME, lang: str = DEFAULT_LANG,
-                 aliases: dict[str, str] | None = None):
+                 aliases: dict[str, str] | None = None, traveler: str = "空"):
         self.dir = lang_dir(models_dir, game, lang)
         self.aliases = {normalize(k): v for k, v in (aliases or {}).items()}
+        self.traveler = traveler  # 「旅行者」對到哪個模型（玩家選哥哥＝空、妹妹＝荧）
         self.voices: dict[str, Voice] = {}
         self.reload()
 
@@ -248,6 +249,9 @@ class VoiceLibrary:
                 self.voices[v.name] = v
         self._norm = {normalize(n): n for n in self.voices}
 
+    def builtin_aliases(self) -> dict[str, str]:
+        return {**BUILTIN_ALIASES, "旅行者": self.traveler}
+
     def names(self) -> list[str]:
         return list(self.voices)
 
@@ -259,7 +263,7 @@ class VoiceLibrary:
         key = normalize(speaker)
         if not key:
             return None
-        for table in (self.aliases, BUILTIN_ALIASES):
+        for table in (self.aliases, self.builtin_aliases()):
             if key in table:
                 return self.voices.get(table[key])
         if key in self._norm:

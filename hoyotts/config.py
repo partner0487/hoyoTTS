@@ -23,6 +23,8 @@ DEFAULTS: dict = {
         "options": "空",    # 旅行者的對話選項
         "narrator": "旁白",  # 沒有角色名的旁白
     },
+    # 旅行者選哥哥還是妹妹（模型名）："空" 或 "荧"。決定選項和「旅行者」台詞的聲音
+    "traveler": "空",
     "aliases": {},  # OCR 角色名（簡體）→ 模型名，例如 {"旅行者": "空"}
     "read_options": True,
     # 文字辨識："rapid"＝RapidOCR（PaddleOCR 模型，較準，讀不到時才用 Windows OCR）；"windows"＝只用 Windows OCR
