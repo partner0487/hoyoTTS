@@ -693,12 +693,7 @@ class App:
         要回主視窗按迷你視窗的 ⤢。"""
         if self.mini:
             return
-        self.root.update_idletasks()
-        if self.root.winfo_viewable():
-            anchor = (self.root.winfo_rootx() + self.root.winfo_width(), self.root.winfo_rooty())
-        else:  # 直接用迷你模式開啟，主視窗沒出現過：放主螢幕右上角
-            anchor = (self.root.winfo_screenwidth(), 0)
-        self.mini = MiniWindow(self, anchor)
+        self.mini = MiniWindow(self, _top_right())
         self._set_mini_open(True)
         self.root.withdraw()
 
@@ -888,17 +883,12 @@ class MiniWindow:
         for wid in (w, body, top, self.l_phase, self.l_name, self.l_text):
             wid.bind("<ButtonPress-1>", self._drag_start)
             wid.bind("<B1-Motion>", self._drag)
-            wid.bind("<ButtonRelease-1>", self._drag_end)
         w.bind("<MouseWheel>", self._wheel)  # 綁在視窗上，滑鼠在任何子元件上都有效
         self._tip_job = None
 
         w.update_idletasks()
         _no_activate(w)
-        mc = app.cfg["mini"]
-        x, y = mc.get("x"), mc.get("y")
-        if x is None or y is None or not _on_screen(x, y):
-            x, y = anchor[0] - self.WIDTH - 12, anchor[1] + 12
-        w.geometry(f"+{x}+{y}")
+        w.geometry(f"+{anchor[0] - self.WIDTH - 8}+{anchor[1] + 8}")
         self.update(app.engine.state)
         w.deiconify()
 
@@ -946,13 +936,6 @@ class MiniWindow:
 
     def _drag(self, e):
         self.win.geometry(f"+{e.x_root - self._off[0]}+{e.y_root - self._off[1]}")
-
-    def _drag_end(self, _):
-        mc = self.app.cfg["mini"]
-        pos = (self.win.winfo_x(), self.win.winfo_y())
-        if (mc.get("x"), mc.get("y")) != pos:
-            mc["x"], mc["y"] = pos
-            save_config(self.app.cfg)
 
     def update(self, s) -> None:
         if s.phase != self._phase:
@@ -1003,15 +986,30 @@ def _no_activate(win: tk.Toplevel) -> None:
         pass
 
 
-def _on_screen(x: int, y: int) -> bool:
-    """這個點在任何一個螢幕上（拔掉第二個螢幕後，存的位置可能跑到看不到的地方）。"""
-    try:
-        import ctypes
-        from ctypes import wintypes
+def _top_right() -> tuple[int, int]:
+    """遊戲所在螢幕（找不到遊戲就用主螢幕）可用區域的右上角。"""
+    import ctypes
+    from ctypes import wintypes
 
-        return bool(ctypes.windll.user32.MonitorFromPoint(wintypes.POINT(x + 20, y + 10), 0))
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+    try:
+        from .capture import find_game_window
+
+        u = ctypes.windll.user32
+        u.MonitorFromWindow.restype = u.MonitorFromPoint.restype = ctypes.c_void_p
+        hwnd = find_game_window()
+        MONITOR_DEFAULTTOPRIMARY = 1
+        mon = (u.MonitorFromWindow(ctypes.c_void_p(hwnd), MONITOR_DEFAULTTOPRIMARY) if hwnd
+               else u.MonitorFromPoint(wintypes.POINT(0, 0), MONITOR_DEFAULTTOPRIMARY))
+        mi = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
+        if u.GetMonitorInfoW(ctypes.c_void_p(mon), ctypes.byref(mi)):
+            return mi.rcWork.right, mi.rcWork.top
     except Exception:
-        return True
+        pass
+    return ctypes.windll.user32.GetSystemMetrics(0), 0
 
 
 def run() -> None:
