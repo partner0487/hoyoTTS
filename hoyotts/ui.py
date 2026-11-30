@@ -207,6 +207,7 @@ class App:
             root.after(300, self.toggle_run)
         if self.cfg["mini"].get("open"):
             root.after(400, self.open_mini)
+        root.after(1000, self._startup_checks)
 
     # ---------- 版面 ----------
     def _light(self, parent, text):
@@ -455,6 +456,7 @@ class App:
 
     def _tab_download(self, nb):
         f = self._tab(nb, "模型下載")
+        self.tab_download = f
         ttk.Label(f, text="來源：ModelScope aihobbyist/GPT-SoVITS_Model_Collection（中文，CC-BY-NC，禁止商用與二次散布）。"
                           "每個角色約 200–300MB；原神全部約 56GB、星穹鐵道約 36GB。已下載的會跳過，中斷後可以續傳。",
                   style="Muted.TLabel", wraplength=px(880)).pack(anchor="w")
@@ -610,7 +612,7 @@ class App:
             messagebox.showinfo("hoyoTTS", f"介面大小改成 {self.cb_scale.get()}，重新開啟 hoyoTTS 後生效。")
 
     def _browse_dir(self):
-        d = filedialog.askdirectory(initialdir=self.e_dir.get() or "D:\\")
+        d = filedialog.askdirectory(initialdir=self.e_dir.get() or ROOT)
         if d:
             self.e_dir.delete(0, "end")
             self.e_dir.insert(0, os.path.normpath(d))
@@ -753,6 +755,40 @@ class App:
         info = (f"在對話中：{'是' if st.in_dialogue else '否'}（綠線＝偵測到對話分隔線）\n"
                 f"角色：{st.name or '—'}\n台詞：{st.text or '—'}\n選項：{' ／ '.join(st.options) or '—'}")
         ttk.Label(w, text=info, padding=10, wraplength=px(940), justify="left").pack(anchor="w")
+
+    # ---------- 開啟時的檢查 ----------
+    def _startup_checks(self):
+        """顯示卡、驅動、底模有問題就提示；一個角色模型都沒有就問要不要下載基本的幾個。
+        nvidia-smi 要一點時間，在背景跑。"""
+        from . import setup_check
+
+        def run():
+            try:
+                problems = setup_check.check(self.cfg["server"].get("parallel_options", True))
+            except Exception as e:
+                problems = [("warn", f"環境檢查失敗：{e}")]
+            self.root.after(0, lambda: self._show_checks(problems))
+
+        threading.Thread(target=run, name="setup-check", daemon=True).start()
+
+    def _show_checks(self, problems):
+        from . import setup_check
+
+        for level, msg in problems:
+            self.log(("❌ " if level == "error" else "⚠ ") + msg)
+        errors = [m for lv, m in problems if lv == "error"]
+        if errors:
+            messagebox.showerror("hoyoTTS", "\n\n".join(errors), parent=self.root)
+        if not self.engine.library.names() and not (self.dl_thread and self.dl_thread.is_alive()):
+            names = "、".join(setup_check.STARTER_VOICES)
+            if messagebox.askyesno(
+                    "hoyoTTS",
+                    f"還沒有任何角色模型。\n\n要先下載基本的「{names}」嗎？（約 660MB）\n"
+                    f"空＝找不到模型的角色和旅行者選項，旁白＝沒有名字的旁白。\n\n"
+                    f"其他角色可以之後在「模型下載」分頁下載。\n模型資料夾：{self.cfg['models_dir']}",
+                    parent=self.root):
+                self.download_all(setup_check.STARTER_VOICES)
+                self.nb.select(self.tab_download)
 
     # ---------- 系統匣 ----------
     TRAY_SHOW, TRAY_MINI, TRAY_PAUSE, TRAY_EXIT = 1, 2, 3, 9
