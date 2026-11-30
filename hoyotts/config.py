@@ -46,11 +46,16 @@ DEFAULTS: dict = {
     # 都要以系統管理員身分執行（原神是系統管理員身分）。
     "auto_play": {"enabled": False, "delay": 0.6, "method": "window", "line_action": "space",
                   "click": [960, 950], "option_key": "F"},
+    # 各角色模型音量不一：統一到差不多的音量（每個角色各自記平均音量，句子裡的輕重照舊）
+    "normalize": True,
+    # 按視窗的 X：True＝縮到右下角系統匣（從系統匣選單結束），False＝結束程式
+    "close_to_tray": True,
     # 介面大小（1.0＝100%）：字和視窗一起放大縮小，重開程式後生效
     "ui_scale": 1.0,
     # 迷你視窗（開啟時放在遊戲螢幕右上角）：open＝下次開啟時直接用迷你視窗；
     # alpha＝不透明度（0.3～1，在迷你視窗上滾滑鼠滾輪調整）
-    "mini": {"open": False, "alpha": 0.8},
+    # auto_hide＝沒有對話時自動隱藏，有對話才出現（不擋遊戲畫面）
+    "mini": {"open": False, "alpha": 0.8, "auto_hide": True},
     "hotkeys": {"stop": "Ctrl+F7", "pause": "Ctrl+F8", "replay": "Ctrl+F9"},  # 單獨 F7–F9 常被其他程式占用，F1–F5 是遊戲的
     "regions": {
         "name": [560, 845, 1360, 895],

@@ -70,6 +70,21 @@ def speech_parts(text: str, stream: bool = True) -> list[tuple[str, float]]:
     return [(t, g) for t, g in out if t]
 
 
+TARGET_DB = -18.0  # 統一音量的目標（說話部分的平均音量）
+
+
+def active_db(data) -> float | None:
+    """說話部分（扣掉靜音）的平均音量，dB。"""
+    import numpy as np
+
+    n = len(data) // 480 * 480
+    if n == 0:
+        return None
+    r = np.sqrt((data[:n].reshape(-1, 480) ** 2).mean(1))
+    act = r[r > 0.01]
+    return float(20 * np.log10(np.sqrt((act ** 2).mean()))) if len(act) else None
+
+
 class AudioStream:
     """一句的音訊，一段一段送來：第一段先播，後面的邊播邊合成。get() 拿到 None 代表沒有了。"""
 
@@ -224,6 +239,7 @@ class Engine:
         self.cfg = cfg
         self.log = log
         self.state = EngineState()
+        self._loud: dict[str, float] = {}  # 角色 → 平均音量（dB），統一音量用
         self.library = VoiceLibrary(cfg["models_dir"], cfg["game"], cfg["lang"], cfg.get("aliases"))
         self.server = TTSServer(cfg["server"]["host"], cfg["server"]["port"], log=log)
         self.client = TTSClient(self.server.base)
@@ -643,6 +659,8 @@ class Engine:
                                         self.cfg.get("batch_size", 4))
                 if u.gen != self._gen:
                     return  # 合成期間玩家已經點到下一句
+                if self.cfg.get("normalize", True):
+                    data = self._level(u.voice.dir, data)
                 if stream is None:
                     # 第一段好了就先排進播放，剩下的邊播邊合成
                     t_first = time.time() - t
@@ -677,6 +695,24 @@ class Engine:
         s.synth_total += s.last_synth
         s.first_total += s.last_first
         s.synth_count += 1
+
+    def _level(self, key: str, data):
+        """把這個角色的音量調到 TARGET_DB。用這個角色最近幾段的平均音量算增益（不是每段各自算），
+        角色之間音量一致，同一個角色句子裡的輕重照舊。最多放大／縮小一倍，也不會超過最大音量。"""
+        import numpy as np
+
+        db = active_db(data)
+        if db is None:
+            return data
+        prev = self._loud.get(key)
+        avg = db if prev is None else prev * 0.7 + db * 0.3
+        self._loud[key] = avg
+        gain = min(2.0, max(0.5, 10 ** ((TARGET_DB - avg) / 20)))
+        out = data * gain
+        peak = float(np.abs(out).max())
+        if peak > 0.98:
+            out *= 0.98 / peak
+        return out.astype(np.float32)
 
     def _queue_play(self, u: Utterance, stream: AudioStream) -> bool:
         """排進播放佇列。選項先合成好了要等台詞排進去再排，才會先念台詞。"""
