@@ -28,6 +28,45 @@ from .tts import Player, TTSClient, TTSServer
 from .voices import Voice, VoiceLibrary
 
 _SPEAKABLE = re.compile(r"[0-9A-Za-z㐀-鿿]")  # 有沒有能念的字
+_CLAUSE_END = re.compile(r"[，。！？；：…,.!?;:~～—]+")
+FRAGMENT_GAP = 0.3  # 跟 GPT-SoVITS 的 fragment_interval 一樣：段落之間的停頓（秒）
+
+
+def split_first(text: str, min_len: int = 5) -> tuple[str, str]:
+    """切出第一個小段先合成，念它的時候再合成剩下的，開口不用等整句合成完。
+    GPT-SoVITS 本來就是在標點把一句切開、一段一段合成，所以切開念的聲音一樣。
+    兩邊都要有 min_len 個字以上才切（GPT-SoVITS 也會把太短的段併到隔壁）。"""
+    for m in _CLAUSE_END.finditer(text):
+        head, rest = text[:m.end()], text[m.end():]
+        if len(_SPEAKABLE.findall(head)) >= min_len:
+            if len(_SPEAKABLE.findall(rest)) >= min_len:
+                return head, rest
+            break
+    return text, ""
+
+
+class AudioStream:
+    """一句的音訊，一段一段送來：第一段先播，後面的邊播邊合成。get() 拿到 None 代表沒有了。"""
+
+    def __init__(self):
+        self._q: queue.Queue = queue.Queue()
+        self.done = False       # 已經合成完（或放棄）
+        self.pending = 0.0      # 已經合成好、還沒開始播的秒數
+
+    def put(self, data, sr: int) -> None:
+        self.pending += len(data) / sr
+        self._q.put((data, sr))
+
+    def finish(self) -> None:
+        if not self.done:
+            self.done = True
+            self._q.put(None)
+
+    def get(self, timeout: float):
+        item = self._q.get(timeout=timeout)
+        if item is not None:
+            self.pending -= len(item[0]) / item[1]
+        return item
 
 _t2s = OpenCC("t2s")
 
@@ -162,6 +201,7 @@ class Engine:
         self._threads: list[threading.Thread] = []
         self._last_line: Utterance | None = None
         self._playing: Utterance | None = None
+        self._playing_stream: AudioStream | None = None
         self._play_lock = threading.Lock()
         self._server_ready = threading.Event()
         self._auto_warned = False
@@ -218,7 +258,10 @@ class Engine:
         """停止正在念的和還沒念的。keep_playing：正在念的那句念完，只取消後面排隊的。"""
         with self._play_lock:
             new = self._gen + 1
-            kept = self._playing if keep_playing and self.player.busy() else None
+            s = self._playing_stream
+            # 段落之間的空檔 player 不算 busy，但這句還沒念完
+            playing = self.player.busy() or (s is not None and s.pending > 0)
+            kept = self._playing if keep_playing and playing else None
             if kept:
                 kept.gen = new  # 先改它的 gen 再改全域的，播放執行緒才不會在中間把它當成已取消
             self._gen = new
@@ -245,6 +288,15 @@ class Engine:
                         done.set()
 
                 threading.Thread(target=send, daemon=True).start()
+
+    def remaining(self) -> float:
+        """正在念的這句還剩幾秒；後半句還在合成就當作還很長。"""
+        s = self._playing_stream
+        if s is None:
+            return self.player.remaining()
+        if not s.done:
+            return float("inf")
+        return self.player.remaining() + s.pending
 
     def replay(self) -> None:
         u = self._last_line
@@ -411,7 +463,7 @@ class Engine:
             return
         # 玩家點到下一段了。快念完的那句讓它念完（下一句同時合成），剩很多就打斷。
         tail = float(self.cfg.get("finish_tail", 0) or 0)
-        self.interrupt(keep_playing=tail > 0 and self.player.remaining() <= tail)
+        self.interrupt(keep_playing=tail > 0 and self.remaining() <= tail)
         u = Utterance("line", name, text, v, self._gen, note)
         self._last_line = u
         self._enqueue(u)
@@ -477,60 +529,107 @@ class Engine:
             import numpy as np
 
             self.log("  ▶ 沒有字可念，停頓 1 秒")
-            data, sr = np.zeros(16000, np.float32), 16000
-        else:
-            client = self.client if main else self.opt_client
-            try:
-                t = time.time()
-                self._set_synth(main, True)
-                data, sr = client.synth(t2s(u.text), u.voice, self.cfg["speed"], self.cfg["sample_steps"],
+            stream = AudioStream()
+            stream.put(np.zeros(16000, np.float32), 16000)
+            stream.finish()
+            self._queue_play(u, stream)
+            return
+        import numpy as np
+
+        client = self.client if main else self.opt_client
+        text = t2s(u.text)
+        parts = [p for p in (split_first(text) if self.cfg.get("stream", True) else (text, "")) if p]
+        stream: AudioStream | None = None
+        t = time.time()
+        t_first = length = 0.0
+        try:
+            self._set_synth(main, True)
+            for part in parts:
+                data, sr = client.synth(part, u.voice, self.cfg["speed"], self.cfg["sample_steps"],
                                         self.cfg.get("batch_size", 4))
-            except Exception as e:
-                if not main and not self.opt_server.alive():
-                    # 選項伺服器掛了（或被別的程式關掉）：之後的選項都改用主伺服器，這組也丟回主佇列
-                    self._opt_ready.clear()
-                    self.log("選項 TTS 伺服器斷線，選項改用主伺服器合成")
-                    if u.gen == self._gen:
-                        self._q.put(u)
-                    return
+                if u.gen != self._gen:
+                    return  # 合成期間玩家已經點到下一句
+                if stream is None:
+                    # 第一段好了就先排進播放，剩下的邊播邊合成
+                    t_first = time.time() - t
+                    stream = AudioStream()
+                    if not self._queue_play(u, stream):
+                        return
+                else:
+                    data = np.concatenate([np.zeros(int(sr * FRAGMENT_GAP), data.dtype), data])
+                stream.put(data, sr)
+                length += len(data) / sr
+        except Exception as e:
+            if not main and stream is None and not self.opt_server.alive():
+                # 選項伺服器掛了（或被別的程式關掉）：之後的選項都改用主伺服器，這組也丟回主佇列
+                self._opt_ready.clear()
+                self.log("選項 TTS 伺服器斷線，選項改用主伺服器合成")
                 if u.gen == self._gen:
-                    self.log(f"語音合成失敗：{e}")
-                    self._stop.wait(1)
+                    self._q.put(u)
                 return
-            finally:
-                self._set_synth(main, False)
-            if u.gen != self._gen:
-                return  # 合成期間玩家已經點到下一句
-            self.log(f"  ▶ {u.voice.name} 合成 {time.time() - t:.1f} 秒，長度 {len(data) / sr:.1f} 秒")
-        # 選項先合成好了：等台詞排進播放佇列再排，才會先念台詞
+            if u.gen == self._gen:
+                self.log(f"語音合成失敗：{e}")
+                self._stop.wait(1)
+            return
+        finally:
+            self._set_synth(main, False)
+            if stream is not None:
+                stream.finish()
+        first = f"（{t_first:.1f} 秒開始念）" if len(parts) > 1 else ""
+        self.log(f"  ▶ {u.voice.name} 合成 {time.time() - t:.1f} 秒{first}，長度 {length:.1f} 秒")
+
+    def _queue_play(self, u: Utterance, stream: AudioStream) -> bool:
+        """排進播放佇列。選項先合成好了要等台詞排進去再排，才會先念台詞。"""
         while u.after is not None and not u.after.queued.wait(0.1):
             if self._stop.is_set() or u.gen != self._gen:
-                return
-        if u.gen == self._gen:
-            self._play_q.put((u, data, sr))
+                return False
+        if u.gen != self._gen:
+            return False
+        self._play_q.put((u, stream))
+        u.queued.set()
+        return True
 
     def _play_loop(self) -> None:
         while not self._stop.is_set():
             try:
-                u, data, sr = self._play_q.get(timeout=0.2)
+                u, stream = self._play_q.get(timeout=0.2)
             except queue.Empty:
                 continue
             with self._play_lock:
                 if u.gen != self._gen:
                     continue
-                self._playing = u
+                self._playing, self._playing_stream = u, stream
                 self.state.speaking = f"{u.voice.name}：{u.text}"
-                self.player.play(data, sr, self.cfg["volume"])
-            # u.gen 可能被 interrupt(keep_playing) 改成新的，所以用 >= 判斷還要不要繼續念
-            while self.player.busy() and u.gen >= self._gen and not self._stop.is_set():
-                time.sleep(0.05)
-            if u.gen == self._gen and not self._stop.is_set() and u.kind in ("line", "options"):
+            finished = self._play_stream(u, stream)
+            if finished and u.gen == self._gen and not self._stop.is_set() and u.kind in ("line", "options"):
                 self._schedule_advance(u)  # 自然念完（沒被打斷）
             with self._play_lock:
                 if self._playing is u:
-                    self._playing = None
+                    self._playing, self._playing_stream = None, None
                     if u.gen == self._gen:
                         self.state.speaking = ""
+
+    def _play_stream(self, u: Utterance, stream: AudioStream) -> bool:
+        """一段一段播；下一段還在合成就等它。念完回傳 True，被打斷回傳 False。
+        u.gen 可能被 interrupt(keep_playing) 改成新的，所以用 >= 判斷還要不要繼續念。"""
+        while True:
+            try:
+                item = stream.get(0.05)
+            except queue.Empty:
+                if u.gen < self._gen or self._stop.is_set():
+                    return False
+                continue
+            if item is None:
+                return True
+            data, sr = item
+            with self._play_lock:
+                if u.gen < self._gen:
+                    return False
+                self.player.play(data, sr, self.cfg["volume"])
+            while self.player.busy() and u.gen >= self._gen and not self._stop.is_set():
+                time.sleep(0.05)
+            if u.gen < self._gen or self._stop.is_set():
+                return False
 
     # ---------- 自動過劇情 ----------
     def _schedule_advance(self, u: Utterance) -> None:
