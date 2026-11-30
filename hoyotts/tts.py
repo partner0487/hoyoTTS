@@ -124,6 +124,14 @@ class TTSClient:
         if r.status_code != 200:
             raise RuntimeError(f"{endpoint} 失敗：{r.text[:200]}")
 
+    def preload(self, voice: Voice) -> None:
+        """先切換到這個角色的權重（台詞還在打字時用），等台詞完整再合成就不用等載入。"""
+        with self._lock:
+            if self.loaded != voice.dir:
+                self._set("set_gpt_weights", voice.gpt_path)
+                self._set("set_sovits_weights", voice.sovits_path)
+                self.loaded = voice.dir
+
     def synth(self, text: str, voice: Voice, speed: float = 1.0, sample_steps: int = 16,
               batch_size: int = 4) -> tuple[np.ndarray, int]:
         """回傳 (float32 音訊, 取樣率)。同一角色連續說話不會重載權重；
