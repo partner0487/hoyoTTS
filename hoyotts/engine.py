@@ -24,6 +24,7 @@ from opencc import OpenCC
 
 from .capture import GameCapture
 from .dialogue import DialogueReader
+from .gender import LABEL
 from .tts import Player, TTSClient, TTSServer
 from .voices import Voice, VoiceLibrary
 
@@ -417,13 +418,34 @@ class Engine:
         if not name:
             v = self.library.get(voices["narrator"]) or self.library.get(voices["fallback"])
             return v, "旁白"
-        v = self.library.match(t2s(name))
+        # 已知是 NPC 的名字（資料表裡有）不做「差一個字也算」的比對：瓦格納（NPC）不該對到瓦伊纳
+        from . import gender
+        from .voices import normalize
+
+        v = self.library.match(t2s(name), fuzzy=not gender.is_known_npc(normalize(t2s(name))))
         if v:
             return v, ""
         if record:
             self.unmatched[name] = self.unmatched.get(name, 0) + 1
             self._check_remote(name)
-        return self.library.get(voices["fallback"]), "後備，有語音包可下載" if name in self.downloadable else "後備"
+        dl = "，有語音包可下載" if name in self.downloadable else ""
+        g, src = self.npc_gender(name)
+        if g:
+            v = self.library.get(voices.get("male" if g == "m" else "female", ""))
+            if v:
+                return v, f"後備，{LABEL[g]}·{src}{dl}"
+        return self.library.get(voices["fallback"]), "後備" + dl
+
+    def npc_gender(self, name: str) -> tuple[str | None, str]:
+        """找不到模型的 NPC 是男是女：(性別, 依據)。玩家手動指定的優先，其次自動判斷（gender.py）。"""
+        from . import gender
+        from .voices import normalize
+
+        key = normalize(t2s(name or ""))
+        manual = self.cfg.get("npc_gender", {}).get(key)
+        if manual in ("m", "f"):
+            return manual, "手動"
+        return gender.guess(key)
 
     def _check_remote(self, name: str) -> None:
         """找不到模型的角色：在背景查下載清單有沒有這個角色（每個角色只查一次，清單只抓一次）。"""

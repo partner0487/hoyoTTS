@@ -473,6 +473,27 @@ class App:
         ttk.Button(mid, text="新增／更新 →", style="Accent.TButton", command=self._add_alias).pack(anchor="w", fill="x")
         ttk.Button(mid, text="← 刪除選取", command=self._del_alias).pack(anchor="w", fill="x", pady=(6, 0))
 
+        # 找不到模型的 NPC：自動判斷男女（資料表、稱謂、名字），猜錯可以在這裡改
+        g = ttk.Labelframe(mid, text="NPC 男女聲", padding=8)
+        g.pack(anchor="w", fill="x", pady=(16, 0))
+        self.npc_voice_combos = {}
+        for i, (label, key) in enumerate((("男聲", "male"), ("女聲", "female"))):
+            ttk.Label(g, text=label).grid(row=i, column=0, sticky="w", pady=2)
+            cb = self._voice_combo(g, self.cfg["voices"].get(key, ""))
+            cb.config(width=10)
+            cb.grid(row=i, column=1, sticky="w", padx=(6, 0), pady=2)
+            cb.bind("<<ComboboxSelected>>", lambda e, k=key: self._set_npc_voice(k))
+            cb.bind("<FocusOut>", lambda e, k=key: self._set_npc_voice(k))
+            self.npc_voice_combos[key] = cb
+        ttk.Label(g, text="左邊選取的角色：", style="Muted.TLabel").grid(row=2, column=0, columnspan=2, sticky="w",
+                                                                     pady=(8, 2))
+        row = ttk.Frame(g, style="Card.TFrame")
+        row.grid(row=3, column=0, columnspan=2, sticky="w")
+        ttk.Button(row, text="男聲", width=5, command=lambda: self._set_npc_gender("m")).pack(side="left")
+        ttk.Button(row, text="女聲", width=5, command=lambda: self._set_npc_gender("f")).pack(side="left", padx=(4, 0))
+        ttk.Button(row, text="自動", width=5, command=lambda: self._set_npc_gender(None)).pack(side="left",
+                                                                                             padx=(4, 0))
+
         right = ttk.Labelframe(f, text="已設定的對應", padding=8)
         right.grid(row=1, column=2, sticky="nsew")
         self.lb_alias = tk.Listbox(right, height=12, activestyle="none")
@@ -678,6 +699,37 @@ class App:
             name = self.lb_unmatched.get(sel[0]).split("（")[0]
             self.e_alias.delete(0, "end")
             self.e_alias.insert(0, name)
+
+    def _set_npc_voice(self, key: str):
+        cb = self.npc_voice_combos[key]
+        name = cb.get().strip()
+        if name == self.cfg["voices"].get(key):
+            return
+        if not name or not self.engine.library.get(name):  # 沒有這個模型：改回原本的，不要看起來像設好了
+            cb.set(self.cfg["voices"].get(key, ""))
+            return
+        self.cfg["voices"][key] = name
+        save_config(self.cfg)
+        self.log(f"NPC {'男' if key == 'male' else '女'}聲：{name}")
+
+    def _set_npc_gender(self, g):
+        """左邊清單選取的 NPC 手動指定男聲／女聲；None＝改回自動判斷。"""
+        sel = self.lb_unmatched.curselection()
+        if not sel:
+            messagebox.showinfo("hoyoTTS", "先在左邊的清單選一個角色", parent=self.root)
+            return
+        name = self.lb_unmatched.get(sel[0]).split("（")[0]
+        key = V.normalize(t2s(name))
+        table = self.cfg.setdefault("npc_gender", {})
+        if g is None:
+            table.pop(key, None)
+        else:
+            table[key] = g
+        save_config(self.cfg)
+        self._refresh_unmatched()
+        auto, src = self.engine.npc_gender(name)
+        shown = {"m": "男聲", "f": "女聲"}.get(auto, "後備聲音")
+        self.log(f"{name}：{'改回自動判斷，' if g is None else ''}用{shown}" + (f"（{src}）" if src else ""))
 
     def _add_alias(self):
         name, model = self.e_alias.get().strip(), self.cb_alias.get().strip()
@@ -1143,14 +1195,26 @@ class App:
             if on_disk != getattr(self, "_last_on_disk", on_disk):
                 self._reload_voices(quiet=True)
             self._last_on_disk = on_disk
+        self._refresh_unmatched()
+        self.root.after(200, self._tick)
+
+    def _refresh_unmatched(self):
+        """「角色對應」左邊的清單：沒對應到的角色、判斷出的男女、能不能下載。選取的項目保留。"""
         dl = self.engine.downloadable
-        unmatched = [f"{k}（{c} 次{'，可下載' if k in dl else ''}）"
+
+        def npc_label(k):
+            g, src = self.engine.npc_gender(k)
+            return f"，{'男聲' if g == 'm' else '女聲'}·{src}" if g else "，性別不明"
+
+        unmatched = [f"{k}（{c} 次{npc_label(k)}{'，可下載' if k in dl else ''}）"
                      for k, c in sorted(self.engine.unmatched.items(), key=lambda x: -x[1])]
         if list(self.lb_unmatched.get(0, "end")) != unmatched:
+            sel = self.lb_unmatched.curselection()
             self.lb_unmatched.delete(0, "end")
             for u in unmatched:
                 self.lb_unmatched.insert("end", u)
-        self.root.after(200, self._tick)
+            if sel and sel[0] < len(unmatched):
+                self.lb_unmatched.selection_set(sel[0])
 
 
 # 紀錄裡的台詞：「角色：台詞  [聲音]」或「角色（接續）：…」

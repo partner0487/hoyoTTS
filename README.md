@@ -30,7 +30,7 @@ hoyoTTS 旨在解決這些問題，自動偵測劇情文字並生成 AI 配音�
 
 - **遊戲畫面擷取**：用 Windows Graphics Capture 直接擷取原神視窗，被其他視窗蓋住也拍得到。
 - **對話偵測**：靠對話框的金色分隔線判斷是否在劇情對話中，不會念到地圖上的其他文字。
-- **角色配音**：依畫面上的角色名找對應的語音模型；找不到的 NPC 用後備聲音（預設「空」），沒有角色名的旁白用「旁白」。遇到還沒下載的角色會查下載清單，有語音包就在紀錄和「角色對應」標示「可下載」，可以一鍵下載；「設定」也能改成自動在背景下載。
+- **角色配音**：依畫面上的角色名找對應的語音模型；找不到的 NPC 用後備聲音（預設「空」），沒有角色名的旁白用「旁白」。找不到模型的 NPC 會判斷男女，分別用男聲或女聲（依序看 NPC 資料表、稱謂如「先生／老闆娘」、名字結尾如「娜／夫」；猜錯可以在「角色對應」一鍵改成男聲或女聲，男女聲用哪個角色也在那裡設定）。遇到還沒下載的角色會查下載清單，有語音包就在紀錄和「角色對應」標示「可下載」，可以一鍵下載；「設定」也能改成自動在背景下載。
 - **黑幕旁白**：畫面全黑、中間只有白字（下方有「點擊後繼續」）的過場旁白也會念，用「旁白」的聲音。
 - **對話選項**：旅行者的對話選項用旅行者的聲音念（「設定」選哥哥＝空、妹妹＝熒，劇情裡的「旅行者」也跟著用這個聲音）。另外開一個 TTS 伺服器專門念選項（多用約 2.6GB 顯示記憶體），選項跟台詞同時合成，台詞念完馬上接選項；不想多開可以在 `config.json` 的 `server` 設 `"parallel_options": false`。選項伺服器中途斷線時會自動改用主伺服器合成。
 - **跟著劇情走**：台詞打字動畫跑完才開始念。快念完時就可以點下一段：這句會念完，下一句同時在背景合成，念完馬上接；很早就點則當作跳過，立刻打斷（「設定」可以調秒數）。劇情結束後自動待機，等下一段對話。
@@ -228,6 +228,7 @@ python main.py --nogui
 
 - 語音合成：[GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS)（MIT）
 - 角色模型：[AI Hobbyist](https://www.ai-hobbyist.com/) 的 [GPT-SoVITS_Model_Collection](https://www.modelscope.cn/models/aihobbyist/GPT-SoVITS_Model_Collection)，以 [CC-BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) 授權，訓練資料來自 [Genshin_Datasets](https://github.com/AI-Hobbyist/Genshin_Datasets)。**禁止商業用途與二次散布模型。**
+- NPC 男女資料表（`hoyotts/data/npc_gender.json`）：從社群整理的公開資料集 [DimbreathBot/AnimeGameData](https://github.com/DimbreathBot/AnimeGameData)（6.7 版，NPC 體型欄位）產生，見 `tools/build_npc_gender.py`。7.0 之後的資料集沒有體型欄位，新 NPC 靠稱謂與名字推測。
 - 原神的角色、語音等版權屬於米哈遊。
 - OCR：[RapidOCR](https://github.com/RapidAI/RapidOCR)（[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 模型）、[screen-ocr](https://github.com/wolfmanstout/screen-ocr)（Windows OCR，備援）
 

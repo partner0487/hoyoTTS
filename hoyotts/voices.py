@@ -43,6 +43,7 @@ GAME_LABELS = {"原神": "原神", "星穹铁道": "崩壞：星穹鐵道"}
 BUILTIN_ALIASES = {
     "萤": "荧",      # 台灣譯名「螢」轉簡體是「萤」，模型名是「荧」
     "旅行者": "空",
+    "臻冰通话器": "凯瑟琳",  # 話筒裡是凱瑟琳的聲音
     "穹": "开拓者(男)",
     "星": "开拓者(女)",
     "开拓者": "开拓者(男)",
@@ -258,8 +259,8 @@ class VoiceLibrary:
     def get(self, name: str) -> Voice | None:
         return self.voices.get(name)
 
-    def match(self, speaker: str) -> Voice | None:
-        """speaker 需為簡體。依序：使用者別名 → 內建別名 → 完全相同 → 容忍 OCR 錯一個字。"""
+    def match(self, speaker: str, fuzzy: bool = True) -> Voice | None:
+        """speaker 需為簡體。依序：使用者別名 → 內建別名 → 完全相同 → 容忍 OCR 錯一個字（fuzzy=False 時不做）。"""
         key = normalize(speaker)
         if not key:
             return None
@@ -269,7 +270,7 @@ class VoiceLibrary:
         if key in self._norm:
             return self.voices[self._norm[key]]
         # 三個字以上的名字，只差一個字（OCR 認錯、多認、少認一字）而且是唯一最接近的才算
-        if len(key) < 3:
+        if len(key) < 3 or not fuzzy:
             return None
         from rapidfuzz.distance import Levenshtein
 

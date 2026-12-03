@@ -22,10 +22,15 @@ DEFAULTS: dict = {
         "fallback": "空",   # 找不到對應模型的 NPC
         "options": "空",    # 旅行者的對話選項
         "narrator": "旁白",  # 沒有角色名的旁白
+        # 找不到模型的 NPC 判斷得出男女時用（判斷不出來才用 fallback）
+        "male": "空",
+        "female": "荧",
     },
     # 旅行者選哥哥還是妹妹（模型名）："空" 或 "荧"。決定選項和「旅行者」台詞的聲音
     "traveler": "空",
-    "aliases": {},  # OCR 角色名（簡體）→ 模型名，例如 {"旅行者": "空"}
+    "aliases": {},
+    # 玩家手動指定的 NPC 男女（簡體、正規化的名字 → "m"／"f"），優先於自動判斷
+    "npc_gender": {},  # OCR 角色名（簡體）→ 模型名，例如 {"旅行者": "空"}
     "read_options": True,
     # 文字辨識："rapid"＝RapidOCR（PaddleOCR 模型，較準，讀不到時才用 Windows OCR）；"windows"＝只用 Windows OCR
     "ocr_engine": "rapid",
