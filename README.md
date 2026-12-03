@@ -62,22 +62,26 @@ hoyoTTS 旨在解決這些問題，自動偵測劇情文字並生成 AI 配音�
 
 ## 安裝
 
-### 一般使用者：安裝程式（推薦）
+1. 到 [Releases](https://github.com/partner0487/hoyoTTS/releases/latest) 下載 **`hoyoTTS-Setup-vX.Y.Z.exe`** 並執行。
+2. 選安裝位置（建議 SSD），按「安裝」。會自動下載約 4.7GB，中斷了重開可以接著下載。
+3. 裝好會自動開啟。第一次開啟時按「是」下載基本的角色聲音（約 880MB），就可以開始用了。
 
-整合包已經包含 Python、PyTorch、GPT-SoVITS 和底模，不用另外安裝任何東西。
+> [!TIP]
+> 跳出「Windows 已保護您的電腦」：按「**其他資訊**」→「**仍要執行**」（程式沒有付費的程式碼簽章）。跳出 UAC：按「**是**」（原神是系統管理員身分，快捷鍵和自動過劇情需要同樣的權限）。
 
-1. 到 [Releases](https://github.com/partner0487/hoyoTTS/releases/latest) 下載 `hoyoTTS-Setup-vX.Y.Z.exe`（約 2.5MB）並執行。
-   - Windows 跳出「Windows 已保護您的電腦」（SmartScreen）：按「**其他資訊**」→「**仍要執行**」。程式沒有付費的程式碼簽章，所以會出現這個警告。
-2. 選安裝位置（預設是剩餘空間最多的硬碟，建議 SSD，路徑可以有中文），按「安裝」。它會從 GitHub 下載整合包（約 4.7GB，中斷了重開可以接著下載）、核對檔案、解壓縮、建立桌面捷徑。
-3. 安裝完會自動開啟 hoyoTTS（之後用桌面捷徑或資料夾裡的 `hoyoTTS.exe` 開啟）。跳出 UAC 詢問時按「**是**」（原因見上面的系統需求）。
-4. 第一次開啟會檢查顯示卡和驅動，並詢問要不要下載基本的角色聲音（空、荧、旁白、派蒙，約 880MB）。按「是」，下載完會自動暖機。
-5. 旅行者選妹妹的話，到「設定」把旅行者改成熒。其他角色可以在「模型下載」分頁下載，或在設定裡開啟「遇到沒有語音包的角色時自動下載」。
+- **其他角色**：在「模型下載」分頁下載（每個約 220MB），或在「設定」開啟「遇到沒有語音包的角色時自動下載」。
+- **旅行者是妹妹**：到「設定」把旅行者改成熒。
+- **更新**：有新版本時點標題列的「有新版本」→「立即更新」，設定和角色模型都會留著。（v1.0.0 沒有這個功能，請用新版安裝程式裝到原本的資料夾。）
 
-不想用安裝程式的話，也可以下載同一個 Release 的**所有**分割檔（`hoyoTTS-vX.Y.Z.7z.001`、`.002`…），放在同一個資料夾，用 [7-Zip](https://www.7-zip.org/) 或 WinRAR 開啟 `.7z.001` 解壓縮，再執行裡面的 `hoyoTTS.exe`。
+<details>
+<summary>不用安裝程式（手動解壓縮）</summary>
 
-更新版本：有新版本時，標題列會出現「有新版本」，點它再按「立即更新」就好（也可以按標題列版本號旁的「檢查更新」）。一般只會下載幾 MB 的程式更新檔，換好後自動重新開啟；Python 套件或 GPT-SoVITS 有更新的版本會改下載安裝程式，裝回同一個資料夾。設定和角色模型都會留著。v1.0.0 還沒有這個功能，請用新版的安裝程式裝到同一個資料夾。
+下載同一個 Release 的**所有**分割檔（`hoyoTTS-vX.Y.Z.7z.001`、`.002`…）放在同一個資料夾，用 [7-Zip](https://www.7-zip.org/) 或 WinRAR 開啟 `.7z.001` 解壓縮，再執行裡面的 `hoyoTTS.exe`。
 
-### 從原始碼安裝（開發者）
+</details>
+
+<details>
+<summary>從原始碼安裝（開發者）</summary>
 
 需要 [Anaconda / Miniconda](https://docs.conda.io/)。
 
@@ -106,39 +110,38 @@ pip install --no-deps rapidocr==3.10.0
 python tools/setup_gsv.py
 ```
 
-已經 clone 過但沒有 `--recursive`：執行 `git submodule update --init`。
+- 已經 clone 過但沒有 `--recursive`：執行 `git submodule update --init`。
+- 用 `python main.py` 開啟；想用雙擊開啟，執行 `python tools/make_launcher.py` 產生 `hoyoTTS.exe`。
+- 用指令下載角色模型（預設存到 `models\`）：
 
-想用雙擊開啟：執行 `python tools/make_launcher.py`，會在專案資料夾產生 `hoyoTTS.exe`（跟整合包同一個啟動器，找不到 `runtime\` 時改用 conda 的 hoyoTTS 環境），之後雙擊它即可，不用 `run.bat`。
+  ```powershell
+  python -m hoyotts.voices            # 下載全部（約 52GB，中斷後可續傳）
+  python -m hoyotts.voices 派蒙 空 旁白  # 只下載指定角色（簡體名）
+  python -m hoyotts.voices --game 星穹铁道   # 星穹鐵道的模型（目前只能下載，畫面辨識還沒做）
+  ```
 
-自己做整合包（需要 [7-Zip](https://www.7-zip.org/)）：
+- 檢查每個模型能不能用（逐一合成一句，約 25 分鐘）：`python tools/check_models.py`
+
+</details>
+
+<details>
+<summary>自己做整合包、發布新版本</summary>
+
+需要 [7-Zip](https://www.7-zip.org/)：
 
 ```powershell
 python tools/build_package.py E:\hoyoTTS_build --archive
 ```
 
-會把目前的 conda 環境複製成 `runtime\`、編譯啟動器 `hoyoTTS.exe`，再壓成每份 1.9GB 的分割檔（GitHub Release 單一檔案上限 2GB）。最後產生安裝程式 `hoyoTTS-Setup-v<版本>.exe`（約 2.5MB，內含 7-Zip 與分割檔的 SHA256），跟分割檔一起上傳到同一個版本的 Release。另外每次都會產生程式更新檔 `hoyoTTS-update-v<版本>-r<環境版本>.zip`（只有程式檔），也要上傳：已安裝的使用者在程式裡更新就是下載它。runtime 或 GPT-SoVITS 有變動時，先把 `hoyotts/__init__.py` 的 `RUNTIME_VERSION` 加 1，舊版就會改下載安裝程式重裝。只改程式的小改版可以用 `--update-only` 只做更新檔，再把上一版的安裝程式一起放上去（它會下載上一版的整合包，新使用者裝好後在程式裡更新即可）。角色模型不會放進去（授權禁止二次散布）。
+會產生（都要上傳到同一個版本的 Release）：
 
-### 下載角色模型
+- `hoyoTTS-vX.Y.Z.7z.001`…：整合包（目前的 conda 環境 + GPT-SoVITS + 程式），每份 1.9GB（GitHub 單檔上限 2GB）
+- `hoyoTTS-Setup-vX.Y.Z.exe`：安裝程式（內含 7-Zip 與分割檔的 SHA256）
+- `hoyoTTS-update-vX.Y.Z-rN.zip`：程式更新檔，已安裝的使用者在程式裡更新時下載它
 
-可以在介面的「模型下載」分頁下載，或用指令：
+發布前把 `hoyotts/__init__.py` 的 `__version__` 加一版；runtime 或 GPT-SoVITS 有變動時，`RUNTIME_VERSION` 也要加 1（舊版會改成下載安裝程式重裝）。只改程式的小改版可以用 `--update-only` 只做更新檔，再附上上一版的安裝程式。Release 要發成正式版（程式只看最新的正式版）。角色模型不會放進去（授權禁止二次散布）。
 
-```powershell
-python -m hoyotts.voices            # 下載全部（約 52GB，中斷後可續傳）
-python -m hoyotts.voices 派蒙 空 旁白  # 只下載指定角色（簡體名）
-python -m hoyotts.voices --game 星穹铁道   # 星穹鐵道的模型（118 個，約 36GB）
-```
-
-> 星穹鐵道目前只能下載模型，畫面辨識還沒做（需求不大，延後）。
-
-預設存到程式資料夾裡的 `models\`，可以在介面的「設定」改（建議放在 SSD，每個角色約 220MB）。至少要有「空」（或選妹妹的話「荧」）和「旁白」，它們是後備、選項與旁白的預設聲音；第一次開啟時會建議下載空、荧、旁白、派蒙。
-
-下載後可以檢查每個模型能不能用（逐一合成一句短句，全部約 25 分鐘）：
-
-```powershell
-python tools/check_models.py
-```
-
-已知上游有少數模型缺檔（例如「塔杰·拉德卡尼」少了 SoVITS 權重），這些會自動略過、改用後備聲音。「拉齐」的參考音只有一句「呜呜…」，合成出來幾乎沒聲音，建議在「角色對應」把它指定給別的聲音。合成有隨機性，偶爾某句很短是正常的，重跑一次即可。
+</details>
 
 ---
 
@@ -237,6 +240,7 @@ python main.py --nogui
 - **每句都要十幾秒以上**：確認沒有同時開兩個 hoyoTTS；模型放在傳統硬碟時換角色很慢，移到 SSD 後在「設定」改模型資料夾。
 - **第一句很慢**：TTS 伺服器啟動後第一次合成要暖機，之後每句約 2–4 秒；第一次換到某個角色要載入權重，多約 3–4 秒，之後換回來就不用。
 - **回報問題**：紀錄會同時存在 `logs/日期.log`（保留 7 天），出問題時附上當天的紀錄檔。
+- **某些角色沒聲音或聲音怪**：上游有少數模型缺檔（例如「塔杰·拉德卡尼」），會自動改用後備聲音；「拉齐」的參考音只有「呜呜…」，合成出來幾乎沒聲音，建議在「角色對應」指定給別的聲音。
 - **某個角色念成別人的聲音**：到「角色對應」把它指定給正確的模型，或下載該角色的模型。
 
 - **工作列圖示**：圖示由 `python tools/make_icon.py` 產生（`assets/icon.ico`）。16～40px 另外畫了簡化版，並依工作列的縮放挑尺寸，多個螢幕縮放不同、以系統管理員身分執行時都不會糊。
