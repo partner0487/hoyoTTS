@@ -3,7 +3,8 @@
     python tools/build_package.py E:\\hoyoTTS_build [--archive]
 
 會產生 <輸出>\\hoyoTTS-v<版本>\\；--archive 再用 7-Zip 壓成每份 1.9GB 的分割壓縮檔
-（GitHub Release 單一檔案上限 2GB），使用者用 7-Zip／WinRAR 開 .7z.001 解壓。角色模型不放進去（CC-BY-NC，禁止二次散布），使用者開啟後在程式裡下載。
+（GitHub Release 單一檔案上限 2GB），使用者用 7-Zip／WinRAR 開 .7z.001 解壓。
+同時產生安裝程式 hoyoTTS-Setup-v<版本>.exe（tools/build_installer.py），跟分割檔一起放上 Release。角色模型不放進去（CC-BY-NC，禁止二次散布），使用者開啟後在程式裡下載。
 要用 hoyoTTS 的 conda 環境執行：runtime 就是複製執行這個腳本的 Python 環境。
 """
 
@@ -18,6 +19,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # build_installer
 from hoyotts import __version__  # noqa: E402
 
 # runtime 裡用不到的資料夾
@@ -121,6 +123,10 @@ def main() -> None:
             print(f"  {os.path.basename(v)}  {os.path.getsize(v) / 2**30:.2f} GB", flush=True)
         print(f"壓縮完成：{len(vols)} 份，共 {sum(map(os.path.getsize, vols)) / 2**30:.2f} GB"
               f"（{time.time() - t1:.0f} 秒）", flush=True)
+        print("[安裝程式]", flush=True)
+        from build_installer import build as build_installer
+
+        build_installer(args.out)
 
 
 if __name__ == "__main__":

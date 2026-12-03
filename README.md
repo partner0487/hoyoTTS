@@ -110,7 +110,7 @@ python tools/setup_gsv.py
 python tools/build_package.py E:\hoyoTTS_build --archive
 ```
 
-會把目前的 conda 環境複製成 `runtime\`、編譯啟動器 `hoyoTTS.exe`，再壓成每份 1.9GB 的分割檔（GitHub Release 單一檔案上限 2GB）。角色模型不會放進去（授權禁止二次散布）。
+會把目前的 conda 環境複製成 `runtime\`、編譯啟動器 `hoyoTTS.exe`，再壓成每份 1.9GB 的分割檔（GitHub Release 單一檔案上限 2GB）。最後產生安裝程式 `hoyoTTS-Setup-v<版本>.exe`（約 2.5MB，內含 7-Zip 與分割檔的 SHA256），跟分割檔一起上傳到同一個版本的 Release。角色模型不會放進去（授權禁止二次散布）。
 
 ### 下載角色模型
 
