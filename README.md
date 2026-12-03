@@ -102,6 +102,8 @@ python tools/setup_gsv.py
 
 已經 clone 過但沒有 `--recursive`：執行 `git submodule update --init`。
 
+想用雙擊開啟：執行 `python tools/make_launcher.py`，會在專案資料夾產生 `hoyoTTS.exe`（跟整合包同一個啟動器，找不到 `runtime\` 時改用 conda 的 hoyoTTS 環境），之後雙擊它即可，不用 `run.bat`。
+
 自己做整合包（需要 [7-Zip](https://www.7-zip.org/)）：
 
 ```powershell
