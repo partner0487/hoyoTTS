@@ -217,6 +217,11 @@ class App:
         if self.cfg["mini"].get("open"):
             root.after(400, self.open_mini)
         root.after(1000, self._startup_checks)
+        from . import update
+
+        old = update.pop_updated()
+        if old:
+            self.log(f"已更新：v{old} → v{__version__}")
         if self.cfg.get("check_update", True):
             root.after(3000, self._check_update)
 
@@ -240,8 +245,12 @@ class App:
         top.pack(fill="x")
         ttk.Label(top, text="hoyoTTS", style="Title.TLabel").pack(side="left")
         ttk.Label(top, text="原神劇情語音朗讀", style="HeaderMuted.TLabel").pack(side="left", padx=(10, 0), pady=(5, 0))
-        ttk.Label(top, text=f"v{__version__}", style="HeaderMuted.TLabel").pack(side="left", padx=(8, 0), pady=(5, 0))
-        # 有新版本時才顯示（點了開下載頁）
+        ttk.Label(top, text=f"v{__version__}", style="Header.TLabel").pack(side="left", padx=(8, 0), pady=(5, 0))
+        self.l_check = ttk.Label(top, text="檢查更新", style="HeaderMuted.TLabel", cursor="hand2",
+                                 font=(UI_FONT, 10, "underline"))
+        self.l_check.pack(side="left", padx=(8, 0), pady=(5, 0))
+        self.l_check.bind("<Button-1>", lambda e: self._check_update(manual=True))
+        # 有新版本時才顯示（點了開更新視窗）
         self.l_update = tk.Label(top, text="", font=FONT_BOLD, bg=PINK, fg="#ffffff", padx=10, pady=2, bd=0,
                                  cursor="hand2")
         self.l_phase = tk.Label(top, text="", font=FONT_BOLD, padx=14, pady=3, bd=0)
@@ -370,6 +379,9 @@ class App:
         self.cb_close.set(next((k for k, v in CLOSE_ACTIONS.items() if v == self.cfg.get("close_action", "ask")),
                                "每次詢問"))
         self.cb_close.grid(row=7, column=1, sticky="w", padx=(10, 0), pady=(4, 0))
+        self.var_check_update = tk.BooleanVar(value=self.cfg.get("check_update", True))
+        ttk.Checkbutton(g, text="開啟時檢查新版本", variable=self.var_check_update).grid(
+            row=6, column=0, columnspan=2, sticky="w", pady=(2, 0))
         self.var_auto_dl = tk.BooleanVar(value=self.cfg.get("auto_download_missing", False))
         ttk.Checkbutton(g, text="遇到沒有語音包的角色時自動下載", variable=self.var_auto_dl).grid(
             row=9, column=0, columnspan=2, sticky="w", pady=(2, 0))
@@ -650,6 +662,7 @@ class App:
         self.cfg["auto_start"] = self.var_auto.get()
         self.cfg["close_action"] = CLOSE_ACTIONS.get(self.cb_close.get(), "ask")
         self.cfg["auto_download_missing"] = self.var_auto_dl.get()
+        self.cfg["check_update"] = self.var_check_update.get()
         self.cfg["mini"]["auto_hide"] = self.var_mini_hide.get()
         new_scale = UI_SCALES.get(self.cb_scale.get(), 1.0)
         scale_changed = abs(new_scale - float(self.cfg.get("ui_scale", 1.0) or 1.0)) > 1e-6
@@ -895,23 +908,164 @@ class App:
         self._queue_download(m.name)
 
     # ---------- 新版本 ----------
-    def _check_update(self):
+    def _check_update(self, manual: bool = False):
+        """在背景查 GitHub 有沒有新版本。manual：使用者按了「檢查更新」，沒有新版本也要告訴他。"""
         from . import update
 
+        if manual:
+            self.l_check.config(text="檢查中…")
+
         def run():
-            found = update.check()
-            if found:
-                self.root.after(0, lambda: self._show_update(*found))
+            rel = update.latest_release()
+            self.root.after(0, lambda: done(rel))
+
+        def done(rel):
+            self.l_check.config(text="檢查更新")
+            if rel and update.is_newer(rel.tag):
+                self._show_update(rel)
+                if manual:
+                    self._update_dialog(rel)
+            elif manual:
+                msg = (f"目前的 v{__version__} 已經是最新版本。" if rel
+                       else "查不到新版本資訊（可能沒有網路，或 GitHub 暫時連不上）。")
+                messagebox.showinfo("hoyoTTS", msg, parent=self.root)
 
         threading.Thread(target=run, name="update-check", daemon=True).start()
 
-    def _show_update(self, tag: str, url: str):
-        import webbrowser
-
-        self.log(f"有新版本 {tag}（目前 v{__version__}）：{url}")
-        self.l_update.config(text=f"有新版本 {tag}，點這裡下載")
-        self.l_update.bind("<Button-1>", lambda e: webbrowser.open(url))
+    def _show_update(self, rel):
+        if getattr(self, "_update_shown", None) != rel.tag:
+            self._update_shown = rel.tag
+            self.log(f"有新版本 {rel.tag}（目前 v{__version__}），點上方的「有新版本」更新")
+        self.l_update.config(text=f"有新版本 {rel.tag}，點這裡更新")
+        self.l_update.bind("<Button-1>", lambda e: self._update_dialog(rel))
         self.l_update.pack(side="left", padx=(12, 0), pady=(4, 0))
+
+    def _update_dialog(self, rel):
+        """新版本說明 → 按「立即更新」在程式裡下載、換檔、重新開啟（不用自己到 GitHub 下載）。"""
+        from . import update
+
+        if getattr(self, "_update_win", None) and self._update_win.winfo_exists():
+            self._update_win.lift()
+            return
+        kind, asset = update.plan(rel)
+        d = self._update_win = tk.Toplevel(self.root)
+        d.title("hoyoTTS 更新")
+        d.configure(bg=CARD)
+        d.resizable(False, False)
+        d.transient(self.root)
+        body = ttk.Frame(d, style="Card.TFrame", padding=(px(20), px(16)))
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=f"有新版本 {rel.tag}（目前 v{__version__}）", font=FONT_BOLD).pack(anchor="w")
+        if kind == "patch":
+            how = f"會下載更新檔（{asset.size / 1e6:.1f} MB），換好後自動重新開啟 hoyoTTS。設定和角色模型都會留著。"
+        elif kind == "installer":
+            how = ("這個版本的執行環境（Python 套件、GPT-SoVITS）有更新，要重新安裝：會下載新的安裝程式，"
+                   "裝到目前的資料夾（約 5GB 下載）。設定和角色模型都會留著。")
+        elif kind == "dev":
+            how = "你是從原始碼（git）執行的，請用 git pull 更新。"
+        else:
+            how = "這個版本沒有可以自動更新的檔案，請到下載頁下載。"
+        ttk.Label(body, text=how, style="Muted.TLabel", wraplength=px(460)).pack(anchor="w", pady=(4, 8))
+        notes = rel.notes.strip()
+        if notes:
+            t = ScrolledText(body, height=10, width=60, font=FONT, wrap="word", padx=8, pady=6)
+            _style_tk(t)
+            t.insert("1.0", notes)
+            t.config(state="disabled")
+            t.pack(fill="both", expand=True)
+        bar = ttk.Progressbar(body, length=px(460), maximum=1000)
+        status = ttk.Label(body, text="", style="Muted.TLabel")
+        row = ttk.Frame(body, style="Card.TFrame")
+        row.pack(fill="x", pady=(12, 0))
+        cancel = threading.Event()
+
+        def close():
+            cancel.set()
+            d.destroy()
+
+        ttk.Button(row, text="之後再說", command=close).pack(side="right")
+        if kind in ("patch", "installer"):
+            go = ttk.Button(row, text="立即更新", style="Accent.TButton",
+                            command=lambda: start())
+        else:
+            import webbrowser
+
+            go = ttk.Button(row, text="開啟下載頁", style="Accent.TButton",
+                            command=lambda: (webbrowser.open(rel.page), close()))
+        go.pack(side="right", padx=(0, 6))
+        d.protocol("WM_DELETE_WINDOW", close)
+
+        def start():
+            go.config(state="disabled")
+            bar.pack(fill="x", pady=(10, 0), before=row)
+            status.pack(anchor="w", pady=(4, 0), before=row)
+            status.config(text="下載中…")
+            if kind == "patch":
+                dest = os.path.join(update.ROOT, "_update", asset.name)
+            else:
+                import tempfile
+
+                dest = os.path.join(tempfile.gettempdir(), asset.name)
+
+            def progress(have, total):
+                if total:
+                    self.root.after(0, lambda: (bar.config(value=have * 1000 // total),
+                                                status.config(text=f"下載中… {have / 1e6:.1f} / {total / 1e6:.1f} MB")))
+
+            def run():
+                try:
+                    path = update.download(asset, dest, progress, cancel.is_set)
+                except InterruptedError:
+                    return
+                except Exception as e:
+                    self.log(f"更新失敗：{e}")
+                    self.root.after(0, lambda: (status.config(text=f"更新失敗：{e}"), go.config(state="normal")))
+                    return
+                self.root.after(0, lambda: self._finish_update(kind, path, d))
+
+            threading.Thread(target=run, name="update-download", daemon=True).start()
+
+        d.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - d.winfo_width()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - d.winfo_height()) // 3
+        d.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+    def _finish_update(self, kind: str, path: str, dialog=None):
+        """下載好了：關掉 TTS 伺服器，換檔（或開安裝程式），重新開啟。"""
+        from . import update
+        from .gameinput import release_instance
+
+        self.log("更新：關閉中…")
+        if dialog is not None and dialog.winfo_exists():
+            dialog.destroy()
+        if self.tray:
+            self.tray.stop()
+        self.dl_stop.set()
+        self.hotkeys.stop()
+        self.close_mini()
+        self.root.withdraw()
+        try:
+            self.engine.shutdown()
+            if kind == "patch":
+                n = update.apply_patch(path)
+                self.log(f"更新：已換好 {n} 個檔案")
+                update.mark_updated(__version__)
+                release_instance()
+                update.restart()
+            else:
+                update.mark_updated(__version__)
+                release_instance()
+                update.run_installer(path)
+        except Exception as e:
+            self.log(f"更新失敗：{e}")
+            messagebox.showerror("hoyoTTS", f"更新失敗：{e}\n\n已經還原成原本的版本，請重新開啟 hoyoTTS 再試一次。")
+            release_instance()
+            try:
+                update.restart()
+            except Exception:
+                pass
+        finally:
+            self.root.destroy()
 
     # ---------- 開啟時的檢查 ----------
     def _startup_checks(self):

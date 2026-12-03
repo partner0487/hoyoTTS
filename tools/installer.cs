@@ -34,9 +34,14 @@ class Installer : Form
     Button btnInstall, btnBrowse;
     volatile bool cancel;
 
+    // hoyoTTS 程式裡更新（環境有變、要重裝）時會帶 /dir=<目前的資料夾>，裝回同一個地方
+    static string argDir;
+
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
+        foreach (string a in args)
+            if (a.StartsWith("/dir=", StringComparison.OrdinalIgnoreCase)) argDir = a.Substring(5).Trim('"');
         ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;  // TLS 1.2（GitHub 需要）
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -65,7 +70,7 @@ class Installer : Form
 
         root.Controls.Add(new Label { Text = "安裝位置", AutoSize = true });
         var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-        txtDir = new TextBox { Width = 400, Text = DefaultDir() };
+        txtDir = new TextBox { Width = 400, Text = string.IsNullOrEmpty(argDir) ? DefaultDir() : argDir };
         txtDir.TextChanged += delegate { UpdateSpace(); };
         btnBrowse = new Button { Text = "瀏覽…", AutoSize = true };
         btnBrowse.Click += delegate {

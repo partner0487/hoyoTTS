@@ -9,3 +9,4 @@ tts_server*.log
 tts_infer.yaml
 logs/
 /hoyoTTS.exe
+/_update/

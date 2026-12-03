@@ -1,10 +1,14 @@
 """產生免安裝整合包資料夾：hoyoTTS.exe + runtime（Python 環境）+ 程式 + GPT-SoVITS（含底模）。
 
     python tools/build_package.py E:\\hoyoTTS_build [--archive]
+    python tools/build_package.py E:\\hoyoTTS_build --update-only   # 只做程式更新檔（環境沒變的小改版）
 
 會產生 <輸出>\\hoyoTTS-v<版本>\\；--archive 再用 7-Zip 壓成每份 1.9GB 的分割壓縮檔
 （GitHub Release 單一檔案上限 2GB），使用者用 7-Zip／WinRAR 開 .7z.001 解壓。
-同時產生安裝程式 hoyoTTS-Setup-v<版本>.exe（tools/build_installer.py），跟分割檔一起放上 Release。角色模型不放進去（CC-BY-NC，禁止二次散布），使用者開啟後在程式裡下載。
+同時產生安裝程式 hoyoTTS-Setup-v<版本>.exe（tools/build_installer.py），跟分割檔一起放上 Release。
+每次都會產生程式更新檔 hoyoTTS-update-v<版本>-r<RUNTIME_VERSION>.zip（只有程式檔），也要放上 Release：
+已經安裝的使用者在程式裡按更新就是下載它（hoyotts/update.py）。runtime 或 GPT-SoVITS 有變時
+要先把 hoyotts/__init__.py 的 RUNTIME_VERSION 加 1，舊版才會改下載安裝程式重裝。角色模型不放進去（CC-BY-NC，禁止二次散布），使用者開啟後在程式裡下載。
 要用 hoyoTTS 的 conda 環境執行：runtime 就是複製執行這個腳本的 Python 環境。
 """
 
@@ -20,7 +24,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # build_installer
-from hoyotts import __version__  # noqa: E402
+from hoyotts import RUNTIME_VERSION, __version__  # noqa: E402
 
 # runtime 裡用不到的資料夾
 RUNTIME_SKIP_DIRS = ["__pycache__", "conda-meta", "pkgs", "include", "Tools", "Doc"]
@@ -47,6 +51,21 @@ def robocopy(src: str, dst: str, skip_dirs=(), skip_files=()) -> None:
 def tracked_files() -> list[str]:
     out = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8").stdout
     return [f for f in out.splitlines() if f.split("/")[0] not in APP_SKIP]
+
+
+def make_update_zip(out_dir: str, files: list[str]) -> str:
+    """程式更新檔：程式檔 + files.txt（檔案清單，下次更新時刪掉新版沒有的舊檔用）。"""
+    import zipfile
+
+    path = os.path.join(out_dir, f"hoyoTTS-update-v{__version__}-r{RUNTIME_VERSION}.zip")
+    for f in os.listdir(out_dir):  # 舊的更新檔刪掉，免得上傳錯
+        if f.startswith("hoyoTTS-update-") and f.endswith(".zip"):
+            os.remove(os.path.join(out_dir, f))
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for f in files:
+            z.write(os.path.join(ROOT, f), f)
+        z.writestr("files.txt", "\n".join(files) + "\n")
+    return path
 
 
 def build_launcher(dst_exe: str) -> None:
@@ -85,17 +104,27 @@ def main() -> None:
     ap.add_argument("out", help="輸出資料夾，例如 E:\\hoyoTTS_build")
     ap.add_argument("--skip-runtime", action="store_true", help="不重新複製 runtime（只更新程式，測試用）")
     ap.add_argument("--archive", action="store_true", help="再用 7-Zip 壓成分割壓縮檔（發布用）")
+    ap.add_argument("--update-only", action="store_true", help="只產生程式更新檔（.zip）")
     args = ap.parse_args()
+
+    os.makedirs(args.out, exist_ok=True)
+    files = tracked_files()
+    upd = make_update_zip(args.out, files)
+    print(f"程式更新檔：{upd}（{os.path.getsize(upd) / 1e6:.1f} MB）", flush=True)
+    if args.update_only:
+        return
 
     pkg = os.path.join(args.out, f"hoyoTTS-v{__version__}")
     os.makedirs(pkg, exist_ok=True)
     t0 = time.time()
 
     print(f"[1/4] 程式 → {pkg}", flush=True)
-    for f in tracked_files():
+    for f in files:
         d = os.path.join(pkg, f)
         os.makedirs(os.path.dirname(d), exist_ok=True)
         shutil.copy2(os.path.join(ROOT, f), d)
+    with open(os.path.join(pkg, "files.txt"), "w", encoding="utf-8", newline="\n") as fp:
+        fp.write("\n".join(files) + "\n")
 
     print("[2/4] GPT-SoVITS（含底模）", flush=True)
     robocopy(os.path.join(ROOT, "GPT-SoVITS"), os.path.join(pkg, "GPT-SoVITS"), GSV_SKIP_DIRS, GSV_SKIP_FILES)
