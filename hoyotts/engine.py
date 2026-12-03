@@ -280,6 +280,7 @@ class Engine:
         self._q: queue.Queue[Utterance] = queue.Queue()
         self._play_q: queue.Queue = queue.Queue()
         self._synthesizing = False
+        self._line_waiting = False  # 合成執行緒拿著一句台詞在等伺服器（暖機要讓它先）
         self._stop_done = threading.Event()  # 沒有待送的 /stop 時為 set
         self._stop_done.set()
         self._gen = 0
@@ -548,12 +549,13 @@ class Engine:
         for n in (self.cfg["voices"]["narrator"], "派蒙", self.cfg["voices"]["fallback"]):
             if n not in names and n not in self._warmed and self.library.get(n):
                 names.append(n)
-        if not names:
+        if not names or self._line_waiting or not self._q.empty():  # 有台詞在等：先念台詞，不暖機
             return
         self.log(f"TTS 暖機中：{'、'.join(names)}（第一次合成要先載入模型）…")
         t, done = time.time(), []
         for n in names:
-            if not self._q.empty() or self._quit.is_set():  # 有台詞要念了，先念台詞
+            # 有台詞要念了（排隊中，或合成執行緒已經拿著一句在等伺服器）：先念台詞
+            if not self._q.empty() or self._line_waiting or self._quit.is_set():
                 break
             try:
                 self.client.synth("你好，旅行者。", self.library.get(n), batch_size=self.cfg.get("batch_size", 4))
@@ -752,12 +754,16 @@ class Engine:
                 self._synth_one(u, main, ready, stop_done)
             finally:
                 u.queued.set()  # 排進播放了、或放棄了：等它的選項可以排了
+                if main:
+                    self._line_waiting = False
 
     def _synth_one(self, u: Utterance, main: bool, ready: threading.Event, stop_done: threading.Event) -> None:
         if u.gen != self._gen:
             return
         if not ready.is_set():
             self.log("TTS 伺服器還沒好，等待中…")
+            if main:
+                self._line_waiting = True  # 這句合成完（_synth_loop）才清掉，暖機才不會在中間插隊
             while not ready.wait(1):
                 if self._quit.is_set() or u.gen != self._gen:
                     return
