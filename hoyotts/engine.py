@@ -233,12 +233,12 @@ class EngineState:
 
     @property
     def phase(self) -> str:
-        if not self.running:
-            return "未啟動"
         if self.speaking:
             return "朗讀中"
         if self.synthesizing:
             return "合成中"
+        if not self.running:
+            return "未啟動"
         if self.paused:
             return "已暫停"
         return "對話中" if self.in_dialogue else "待機中"
@@ -283,8 +283,12 @@ class Engine:
         self._stop_done = threading.Event()  # 沒有待送的 /stop 時為 set
         self._stop_done.set()
         self._gen = 0
+        # 「停止」只停讀遊戲畫面（_stop、_threads）；TTS 伺服器、合成和播放（_quit、_pipeline）一直開著，
+        # 停止時試聽照樣能用。關程式（shutdown）才全部停。
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
+        self._quit = threading.Event()
+        self._pipeline: list[threading.Thread] = []
         self._last_line: Utterance | None = None
         self._playing: Utterance | None = None
         self._playing_stream: AudioStream | None = None
@@ -300,25 +304,35 @@ class Engine:
             return
         self._stop.clear()
         self.state.running = True
+        self.ensure_pipeline()
         self.capture.start()
         if self.reader is None:
             self.reader = DialogueReader(self.cfg["regions"], engine=self.cfg.get("ocr_engine", "rapid"))
             self.reader.is_known = lambda n: self.library.match(t2s(n)) is not None
-        self._threads = [
+        self._threads = [threading.Thread(target=self._watch_loop, name="watcher", daemon=True)]
+        for t in self._threads:
+            t.start()
+        self.log("開始監聽遊戲畫面")
+
+    def ensure_pipeline(self) -> None:
+        """開 TTS 伺服器和合成、播放執行緒（已經開了就不動）。開始監聽和試聽都會呼叫。"""
+        if any(t.is_alive() for t in self._pipeline):
+            return
+        self._quit.clear()
+        self._pipeline = [
             threading.Thread(target=self._server_thread, name="server", daemon=True),
-            threading.Thread(target=self._watch_loop, name="watcher", daemon=True),
             threading.Thread(target=self._speak_loop, name="synth", daemon=True),
             threading.Thread(target=self._play_loop, name="player", daemon=True),
         ]
         if self.cfg["server"].get("parallel_options", True):
             self._opt_thread = threading.Thread(target=self._opt_server_thread, name="opt-server", daemon=True)
-            self._threads += [self._opt_thread,
-                              threading.Thread(target=self._opt_speak_loop, name="opt-synth", daemon=True)]
-        for t in self._threads:
+            self._pipeline += [self._opt_thread,
+                               threading.Thread(target=self._opt_speak_loop, name="opt-synth", daemon=True)]
+        for t in self._pipeline:
             t.start()
-        self.log("開始監聽遊戲畫面")
 
     def stop(self) -> None:
+        """停止讀遊戲畫面（和正在念的台詞）。TTS 伺服器不關，試聽照樣能用。"""
         self._stop.set()
         self.interrupt()
         self.capture.stop()
@@ -326,12 +340,19 @@ class Engine:
             t.join(timeout=3)
         self._threads = []
         self.state.running = False
+        self.state.in_dialogue = False
         self.state.capture = "已停止"
         self.log("已停止監聽")
 
     def shutdown(self) -> None:
         if self.state.running:
             self.stop()
+        self._quit.set()
+        self.interrupt()
+        for t in self._pipeline:
+            t.join(timeout=3)
+        self._pipeline = []
+        self._server_ready.clear()
         self.server.stop()
         self.opt_server.stop()
         self._opt_ready.clear()
@@ -397,6 +418,7 @@ class Engine:
         if v is None:
             self.log(f"沒有 {voice_name} 的模型")
             return
+        self.ensure_pipeline()  # 還沒按過開始：先開 TTS 伺服器
         self.interrupt()
         self._enqueue(Utterance("test", voice_name, text, v, self._gen))
 
@@ -501,8 +523,8 @@ class Engine:
     def _server_thread(self) -> None:
         if not self.cfg["server"].get("autostart", True) and not self.server.alive():
             self.state.server = "未啟動（請手動執行 tts_server.py）"
-            while not self._stop.is_set() and not self.server.alive():
-                self._stop.wait(2)
+            while not self._quit.is_set() and not self.server.alive():
+                self._quit.wait(2)
         else:
             self.state.server = "啟動中…"
             if not self.server.start():
@@ -531,7 +553,7 @@ class Engine:
         self.log(f"TTS 暖機中：{'、'.join(names)}（第一次合成要先載入模型）…")
         t, done = time.time(), []
         for n in names:
-            if not self._q.empty() or self._stop.is_set():  # 有台詞要念了，先念台詞
+            if not self._q.empty() or self._quit.is_set():  # 有台詞要念了，先念台詞
                 break
             try:
                 self.client.synth("你好，旅行者。", self.library.get(n), batch_size=self.cfg.get("batch_size", 4))
@@ -546,7 +568,7 @@ class Engine:
     def models_added(self) -> None:
         """下載好新的角色模型之後呼叫（例如第一次開啟、下載完基本角色）：
         開啟時沒有模型而沒做的暖機現在補做；選項專用伺服器沒開成的話現在開。"""
-        if not self.state.running:
+        if not any(t.is_alive() for t in self._pipeline):
             return
         if self._server_ready.is_set() and not self._warming:
             self._warming = True
@@ -568,10 +590,10 @@ class Engine:
         """主伺服器好了以後再開選項專用的伺服器（同時啟動會互搶 GPU 和記憶體），先載好選項的聲音。
         沒開成功就沿用主伺服器（選項排在台詞後面合成）。"""
         while not self._server_ready.wait(1):
-            if self._stop.is_set():
+            if self._quit.is_set():
                 return
         v = self.library.get(self.cfg["voices"]["options"])
-        if v is None or self._stop.is_set():
+        if v is None or self._quit.is_set():
             return
         if not self.opt_server.start():
             self.log("選項 TTS 伺服器沒有啟動，選項改用主伺服器合成")
@@ -721,7 +743,7 @@ class Engine:
         q = self._q if main else self._q_opt
         ready = self._server_ready if main else self._opt_ready
         stop_done = self._stop_done if main else self._opt_stop_done
-        while not self._stop.is_set():
+        while not self._quit.is_set():
             try:
                 u = q.get(timeout=0.2)
             except queue.Empty:
@@ -737,7 +759,7 @@ class Engine:
         if not ready.is_set():
             self.log("TTS 伺服器還沒好，等待中…")
             while not ready.wait(1):
-                if self._stop.is_set() or u.gen != self._gen:
+                if self._quit.is_set() or u.gen != self._gen:
                     return
         stop_done.wait(3)
         if u.gen != self._gen:
@@ -788,7 +810,7 @@ class Engine:
                 return
             if u.gen == self._gen:
                 self.log(f"語音合成失敗：{e}")
-                self._stop.wait(1)
+                self._quit.wait(1)
             return
         finally:
             self._set_synth(main, False)
@@ -824,7 +846,7 @@ class Engine:
     def _queue_play(self, u: Utterance, stream: AudioStream) -> bool:
         """排進播放佇列。選項先合成好了要等台詞排進去再排，才會先念台詞。"""
         while u.after is not None and not u.after.queued.wait(0.1):
-            if self._stop.is_set() or u.gen != self._gen:
+            if self._quit.is_set() or u.gen != self._gen:
                 return False
         if u.gen != self._gen:
             return False
@@ -833,7 +855,7 @@ class Engine:
         return True
 
     def _play_loop(self) -> None:
-        while not self._stop.is_set():
+        while not self._quit.is_set():
             try:
                 u, stream = self._play_q.get(timeout=0.2)
             except queue.Empty:
@@ -841,7 +863,7 @@ class Engine:
             if u.kind == "options":
                 # 台詞剛念完：停一下再念選項，不要黏在一起
                 wait = OPTION_GAP - (time.time() - self._last_end)
-                if wait > 0 and self._stop.wait(wait):
+                if wait > 0 and self._quit.wait(wait):
                     continue
             with self._play_lock:
                 if u.gen != self._gen:
@@ -865,7 +887,7 @@ class Engine:
             try:
                 item = stream.get(0.05)
             except queue.Empty:
-                if u.gen < self._gen or self._stop.is_set():
+                if u.gen < self._gen or self._quit.is_set():
                     return False
                 continue
             if item is None:
@@ -875,9 +897,9 @@ class Engine:
                 if u.gen < self._gen:
                     return False
                 self.player.play(data, sr, self.cfg["volume"])
-            while self.player.busy() and u.gen >= self._gen and not self._stop.is_set():
+            while self.player.busy() and u.gen >= self._gen and not self._quit.is_set():
                 time.sleep(0.05)
-            if u.gen < self._gen or self._stop.is_set():
+            if u.gen < self._gen or self._quit.is_set():
                 return False
 
     # ---------- 自動過劇情 ----------
