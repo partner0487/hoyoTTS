@@ -14,6 +14,9 @@
   <sub>上：遊戲裡的劇情對話；下：hoyoTTS 辨識出角色和台詞。斯露德沒有專屬的語音模型，從 NPC 資料判斷是女性，改用女聲朗讀，約 2 秒開口。</sub>
 </p>
 
+> [!NOTE]
+> hoyoTTS 是非官方的粉絲作品，與米哈遊（HoYoverse）無關。它只擷取螢幕畫面來辨識文字，**不讀取遊戲記憶體、不修改遊戲檔案、不注入遊戲程序**。詳見[聲明](#聲明)。
+
 ---
 
 ## 動機
@@ -240,12 +243,21 @@ python main.py --nogui
 
 ---
 
+## 聲明
+
+- hoyoTTS 是**非官方**的粉絲作品，與米哈遊（miHoYo／HoYoverse）沒有任何關係，也未經其認可或贊助。
+- 運作方式和螢幕閱讀器一樣：只擷取遊戲視窗的畫面，用 OCR 辨識畫面上的文字。**不讀取遊戲記憶體、不修改遊戲檔案、不注入遊戲程序、不攔截網路封包。**
+- 「自動過劇情」是可選功能，預設關閉。開啟後會對遊戲視窗送出按鍵（空白鍵、F），等同模擬玩家操作。是否使用請自行判斷，並遵守遊戲的服務條款。
+- 本軟體依「現狀」提供，不保證沒有錯誤；使用本軟體造成的任何後果（包括帳號相關的問題）由使用者自行承擔。
+- 原神的名稱、角色、劇情文字、語音及其他相關內容的版權皆屬於米哈遊。
+
+---
+
 ## 致謝與授權
 
 - 語音合成：[GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS)（MIT）
 - 角色模型：[AI Hobbyist](https://www.ai-hobbyist.com/) 的 [GPT-SoVITS_Model_Collection](https://www.modelscope.cn/models/aihobbyist/GPT-SoVITS_Model_Collection)，以 [CC-BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) 授權，訓練資料來自 [Genshin_Datasets](https://github.com/AI-Hobbyist/Genshin_Datasets)。**禁止商業用途與二次散布模型。**
 - NPC 男女資料表（`hoyotts/data/npc_gender.json`）：從社群整理的公開資料集 [DimbreathBot/AnimeGameData](https://github.com/DimbreathBot/AnimeGameData)（6.7 版，NPC 體型欄位）產生，見 `tools/build_npc_gender.py`。7.0 之後的資料集沒有體型欄位，新 NPC 靠稱謂與名字推測。
-- 原神的角色、語音等版權屬於米哈遊。
 - OCR：[RapidOCR](https://github.com/RapidAI/RapidOCR)（[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 模型）、[screen-ocr](https://github.com/wolfmanstout/screen-ocr)（Windows OCR，備援）
 
 本專案程式碼採用 [MIT 授權](LICENSE)。
