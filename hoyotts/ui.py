@@ -925,10 +925,13 @@ class App:
                 self._show_update(rel)
                 if manual:
                     self._update_dialog(rel)
+            elif manual and rel:
+                # 已經是最新版：直接顯示在連結的位置，幾秒後換回「檢查更新」
+                self.l_check.config(text="✓ 已是最新版")
+                self.root.after(5000, lambda: self.l_check.config(text="檢查更新"))
             elif manual:
-                msg = (f"目前的 v{__version__} 已經是最新版本。" if rel
-                       else "查不到新版本資訊（可能沒有網路，或 GitHub 暫時連不上）。")
-                messagebox.showinfo("hoyoTTS", msg, parent=self.root)
+                messagebox.showinfo("hoyoTTS", "查不到新版本資訊（可能沒有網路，或 GitHub 暫時連不上）。",
+                                    parent=self.root)
 
         threading.Thread(target=run, name="update-check", daemon=True).start()
 
